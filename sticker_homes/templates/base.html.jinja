@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}{{ site_name }} · sticker sheets you can print and cut{% endblock %}</title>
+  <meta name="description" content="{% block description %}Build sticker collections from your own art and a shared library, then print them as cut-ready A4 sheets.{% endblock %}" />
+  <meta name="csrf-token" content="{{ csrf_token() }}" />
+  <link rel="canonical" href="{{ base_url }}{{ path }}" />
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}" />
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <!-- Blocking on purpose: applies a saved light/dark choice before first paint. -->
+  <script src="/static/theme.js?v={{ version }}"></script>
+  {% block head %}{% endblock %}
+</head>
+<body class="min-h-screen flex flex-col bg-base-200">
+  <header class="sticky top-0 z-20 bg-base-100/90 backdrop-blur border-b-2 border-base-content">
+    <div class="mx-auto {% block nav_width %}max-w-6xl{% endblock %} flex items-center gap-2 px-3 py-2">
+      <a href="/" class="flex items-center gap-2 mr-2 group">
+        <img src="/static/favicon.svg" alt="" class="w-8 h-8 transition group-hover:-rotate-12" />
+        <span class="font-display text-xl hidden min-[420px]:inline">sticker<span class="text-primary">.homes</span></span>
+      </a>
+      <nav class="flex items-center gap-1">
+        <a href="/library" class="btn btn-ghost btn-sm {{ 'btn-active' if path.startswith('/library') }}">Library</a>
+        <a href="/houses" class="btn btn-ghost btn-sm {{ 'btn-active' if path.startswith('/houses') }}">Open houses</a>
+        {% if user %}<a href="/homes" class="btn btn-ghost btn-sm {{ 'btn-active' if path.startswith('/homes') }}">My homes</a>{% endif %}
+        {% if is_admin %}<a href="/admin" class="btn btn-ghost btn-sm text-secondary">Admin</a>{% endif %}
+      </nav>
+      <div class="ml-auto flex items-center gap-2">
+        <label class="swap swap-rotate btn btn-ghost btn-circle btn-sm" title="Toggle light / dark">
+          <input type="checkbox" data-theme-toggle aria-label="Toggle light and dark theme" />
+          <svg class="swap-off w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="swap-on w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </label>
+        {% if user %}
+        <div class="dropdown dropdown-end">
+          <div tabindex="0" role="button" class="btn btn-ghost btn-sm gap-2 px-1.5">
+            {% if user.avatar_url %}<img src="{{ user.avatar_url }}" alt="" class="w-7 h-7 rounded-full border-2 border-base-content" />{% endif %}
+            <span class="max-w-32 truncate hidden sm:inline">{{ user.display_name }}</span>
+          </div>
+          <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-30 w-60 p-2 panel mt-2">
+            <li class="menu-title truncate">@{{ user.acct }}</li>
+            <li><a href="/homes">My homes</a></li>
+            <li><a href="/library?tab=mine">My stickers</a></li>
+            <li><a href="/user/{{ user.acct }}">My public page</a></li>
+            <li><form method="post" action="/auth/logout">{{ csrf_input | safe }}<button type="submit">Log out</button></form></li>
+          </ul>
+        </div>
+        {% else %}
+        <a href="/auth/login?next={{ path }}" class="btn btn-primary btn-sm btn-pop">Log in with Mastodon</a>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto {% block main_width %}max-w-6xl{% endblock %} px-3 sm:px-4 py-6 flex-1 w-full">
+    {% for f in flashes %}
+    <div role="alert" class="alert alert-{{ f.kind if f.kind in ['success','error','warning'] else 'info' }} mb-4 border-2 border-base-content">
+      <span>{{ f.message }}</span>
+    </div>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="border-t-2 border-base-content bg-base-100 text-sm">
+    <div class="mx-auto max-w-6xl px-4 py-5 flex flex-wrap gap-x-4 gap-y-2 items-center justify-between">
+      <p class="text-base-content/70">{{ site_name }} · stick it to your home printer</p>
+      <p class="flex flex-wrap gap-x-3 gap-y-1">
+        <a class="link link-hover" href="/about">How it works</a>
+        <a class="link link-hover" href="/about#rules">Content rules</a>
+        <a class="link link-hover" href="/claims">Copyright &amp; reports</a>
+        <span class="text-base-content/50">v{{ version }}</span>
+      </p>
+    </div>
+  </footer>
+  <script src="/static/app.js?v={{ version }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

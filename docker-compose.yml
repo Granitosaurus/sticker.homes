@@ -1,0 +1,28 @@
+services:
+  app:
+    build: .
+    image: sticker-homes:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOMES_DATA_DIR: /data
+      HOMES_VERSION: ${HOMES_VERSION:-}
+    volumes:
+      - ./data:/data
+    expose:
+      - "8000"
+    # PDF builds fork a pool of layout workers (HOMES_RENDER_WORKERS) and big
+    # uploads decode to a few hundred MB; keep one bad request from starving
+    # the host.
+    cpus: 6
+    mem_limit: 8g
+
+  cloudflared:
+    # Pinned by digest (it holds the tunnel token). Same image as giveaway.quest.
+    image: docker.io/cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
+    restart: unless-stopped
+    command: tunnel run
+    # Its own env file, never .env: the app container gets every .env variable.
+    env_file: cloudflared.env
+    # No depends_on on purpose (podman-compose --requires breaks app recreates;
+    # see giveaway.quest's compose file).

@@ -1,0 +1,23 @@
+{% extends "base.html.jinja" %}
+{% block title %}Log in · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="max-w-md mx-auto panel p-6 space-y-4 mt-6">
+  <h1 class="font-display text-3xl">Log in with Mastodon</h1>
+  <p class="text-sm text-base-content/75">
+    Type the server your account lives on. You'll approve {{ site_name }} there and come back here.
+    We only ask to <strong>read your public profile</strong> (name, avatar). {{ site_name }} never posts,
+    follows or messages as you, and the login token is thrown away right after.
+  </p>
+  <form method="post" action="/auth/login" class="space-y-3">
+    {{ csrf_input | safe }}
+    <input type="hidden" name="next" value="{{ next }}" />
+    <label class="floating-label">
+      <span>Your Mastodon server</span>
+      <input name="instance" class="input w-full" required placeholder="mastodon.social" value="{{ last_instance }}"
+             autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url" />
+    </label>
+    <button class="btn btn-primary w-full btn-pop">Continue</button>
+  </form>
+  <p class="text-xs text-base-content/60">Works with Mastodon and most servers that speak its API (GoToSocial, Akkoma, …).</p>
+</div>
+{% endblock %}

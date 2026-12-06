@@ -1,0 +1,324 @@
+/* sticker.homes stylesheet: Tailwind v4 + daisyUI, built by `build-css`.
+   source(none) + explicit @source, same reasoning as giveaway.quest: the
+   build runs from different working directories in dev and in Docker. */
+@import "tailwindcss" source(none);
+@plugin "./vendor/daisyui.mjs" {
+  themes: false;
+}
+
+/* Light: cream sticker-paper, tomato + teal + sunny accents, chunky radii. */
+@plugin "./vendor/daisyui-theme.mjs" {
+  name: "homes";
+  default: true;
+  prefersdark: false;
+  color-scheme: "light";
+  --color-base-100: oklch(98.5% 0.012 85);
+  --color-base-200: oklch(95.5% 0.022 85);
+  --color-base-300: oklch(90% 0.03 80);
+  --color-base-content: oklch(27% 0.04 265);
+  --color-primary: oklch(64% 0.19 32);
+  --color-primary-content: oklch(98% 0.01 60);
+  --color-secondary: oklch(62% 0.11 190);
+  --color-secondary-content: oklch(98% 0.01 190);
+  --color-accent: oklch(85% 0.16 90);
+  --color-accent-content: oklch(30% 0.06 70);
+  --color-neutral: oklch(30% 0.04 265);
+  --color-neutral-content: oklch(96% 0.01 85);
+  --color-info: oklch(62% 0.13 245);
+  --color-info-content: oklch(98% 0.01 245);
+  --color-success: oklch(62% 0.14 150);
+  --color-success-content: oklch(98% 0.01 150);
+  --color-warning: oklch(78% 0.15 70);
+  --color-warning-content: oklch(28% 0.05 70);
+  --color-error: oklch(58% 0.2 25);
+  --color-error-content: oklch(98% 0.01 25);
+  --radius-selector: 1rem;
+  --radius-field: 0.75rem;
+  --radius-box: 1.25rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 2px;
+  --depth: 1;
+  --noise: 0;
+}
+
+/* Dark: night-sky ink with the same stickers glowing on it. */
+@plugin "./vendor/daisyui-theme.mjs" {
+  name: "homesdark";
+  default: false;
+  prefersdark: true;
+  color-scheme: "dark";
+  --color-base-100: oklch(25% 0.035 275);
+  --color-base-200: oklch(21% 0.032 275);
+  --color-base-300: oklch(17% 0.028 275);
+  --color-base-content: oklch(93% 0.015 85);
+  --color-primary: oklch(72% 0.17 32);
+  --color-primary-content: oklch(20% 0.04 30);
+  --color-secondary: oklch(74% 0.11 190);
+  --color-secondary-content: oklch(18% 0.03 190);
+  --color-accent: oklch(86% 0.15 90);
+  --color-accent-content: oklch(25% 0.05 70);
+  --color-neutral: oklch(32% 0.04 275);
+  --color-neutral-content: oklch(92% 0.015 85);
+  --color-info: oklch(72% 0.12 245);
+  --color-info-content: oklch(18% 0.03 245);
+  --color-success: oklch(74% 0.14 150);
+  --color-success-content: oklch(18% 0.03 150);
+  --color-warning: oklch(82% 0.14 75);
+  --color-warning-content: oklch(22% 0.04 75);
+  --color-error: oklch(68% 0.19 25);
+  --color-error-content: oklch(16% 0.03 25);
+  --radius-selector: 1rem;
+  --radius-field: 0.75rem;
+  --radius-box: 1.25rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 2px;
+  --depth: 1;
+  --noise: 0;
+}
+
+@source "../sticker_homes/templates";
+@source "../sticker_homes/static/editor.js";
+
+/* ------------------------------------------------------------- base */
+
+body {
+  font-family: ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", "Quicksand",
+    system-ui, sans-serif;
+  /* sticker-paper dots */
+  background-image: radial-gradient(color-mix(in oklch, var(--color-base-content) 9%, transparent) 1px,
+      transparent 1.2px);
+  background-size: 18px 18px;
+}
+.font-display {
+  font-family: ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, sans-serif;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+.fieldset, .fieldset > *, .floating-label { min-width: 0; }
+.input, .textarea, .select { min-width: 0; }
+
+/* Chunky "sticker" panel: hard offset shadow like a sticker lifting off. */
+.panel {
+  background: var(--color-base-100);
+  border: 2px solid var(--color-base-content);
+  border-radius: var(--radius-box);
+  box-shadow: 4px 4px 0 var(--color-base-content);
+}
+.btn-pop {
+  border: 2px solid var(--color-base-content) !important;
+  box-shadow: 3px 3px 0 var(--color-base-content);
+  transition: transform 0.08s, box-shadow 0.08s;
+}
+.btn-pop:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--color-base-content); }
+.btn-pop:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--color-base-content); }
+
+/* ------------------------------------------------------------- stickers */
+
+/* A transparent PNG with a die-cut white edge and a soft lift shadow. */
+.die-cut {
+  filter: drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff) drop-shadow(0 2px 0 #fff)
+    drop-shadow(0 -2px 0 #fff) drop-shadow(0 4px 5px rgb(0 0 0 / 0.22));
+}
+/* Illustration on the home page: white border plus a thin cut line outside it. */
+.outlined {
+  filter: drop-shadow(3px 0 0 #fff) drop-shadow(-3px 0 0 #fff) drop-shadow(0 3px 0 #fff)
+    drop-shadow(0 -3px 0 #fff) drop-shadow(1px 0 0 #d33) drop-shadow(-1px 0 0 #d33)
+    drop-shadow(0 1px 0 #d33) drop-shadow(0 -1px 0 #d33);
+}
+.tilt > *:nth-child(6n + 1) { rotate: -4deg; }
+.tilt > *:nth-child(6n + 2) { rotate: 3deg; }
+.tilt > *:nth-child(6n + 3) { rotate: -1.5deg; }
+.tilt > *:nth-child(6n + 4) { rotate: 5deg; }
+.tilt > *:nth-child(6n + 5) { rotate: -3deg; }
+.tilt > *:nth-child(6n + 6) { rotate: 1.5deg; }
+.peel { transition: transform 0.15s ease, rotate 0.15s ease; }
+.peel:hover { transform: scale(1.06) translateY(-3px); rotate: 0deg; }
+.checker {
+  background: repeating-conic-gradient(rgb(0 0 0 / 0.05) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+}
+
+.sticker-tile {
+  position: relative;
+  background: var(--color-base-100);
+  border: 2px solid color-mix(in oklch, var(--color-base-content) 18%, transparent);
+  border-radius: 1rem;
+  padding: 0.6rem;
+  transition: border-color 0.1s, transform 0.12s;
+}
+.sticker-tile:hover { border-color: var(--color-base-content); transform: translateY(-2px); }
+/* Fixed-ratio art boxes: the image is positioned inside, so tall or wide art
+   can never stretch the box (percent heights in auto-height grid cells don't
+   resolve, which is what let tall stickers blow up their rows). */
+.sticker-tile .art, .fit-box { position: relative; aspect-ratio: 1; }
+.sticker-tile .art img, .fit-box img {
+  position: absolute; inset: 10%; width: 80%; height: 80%; object-fit: contain;
+}
+
+/* ------------------------------------------------------------- houses
+   A home is drawn as a little house: roof, walls patterned in its theme,
+   stickers slapped on the walls, a name plate. Themes set the variables. */
+
+.house { --roof: oklch(60% 0.15 150); --wall: oklch(96% 0.03 110); --ink: oklch(28% 0.05 150);
+  --pat: radial-gradient(color-mix(in oklch, var(--ink) 14%, transparent) 1.2px, transparent 1.6px) 0 0 / 14px 14px;
+  --plate: oklch(99% 0.01 90);
+  display: block; position: relative; color: var(--ink); }
+.house .roof {
+  height: 3.2rem; margin: 0 -6%; background: var(--roof);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  position: relative;
+}
+.house .chimney { position: absolute; right: 18%; top: 0.2rem; width: 0.9rem; height: 1.6rem;
+  background: var(--roof); filter: brightness(0.85); border-radius: 2px 2px 0 0; }
+.house .walls {
+  background: var(--pat), var(--wall);
+  border: 3px solid var(--ink); border-top: 0;
+  border-radius: 0 0 1rem 1rem;
+  min-height: 9rem; padding: 0.9rem; position: relative; overflow: hidden;
+}
+.house .collage { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; align-items: center; min-height: 6rem; }
+.house .collage img { width: 3.6rem; height: 3.6rem; object-fit: contain; }
+.house .plate {
+  margin-top: 0.75rem; background: var(--plate); color: var(--ink);
+  border: 2px solid var(--ink); border-radius: 0.6rem; padding: 0.35rem 0.7rem;
+  box-shadow: 2px 2px 0 var(--ink); font-weight: 800; text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.house.big .roof { height: clamp(4rem, 9vw, 7rem); margin: 0 -3%; }
+.house.big .walls { padding: 1.5rem; border-width: 4px; }
+.house.big .collage img { width: 6rem; height: 6rem; }
+
+.home-theme-meadow { --roof: oklch(62% 0.15 145); --wall: oklch(96.5% 0.035 105); --ink: oklch(30% 0.06 150); }
+.home-theme-candy {
+  --roof: oklch(74% 0.15 350); --wall: oklch(96% 0.035 350); --ink: oklch(38% 0.12 350);
+  --pat: repeating-linear-gradient(45deg, oklch(90% 0.06 170 / 0.55) 0 8px, transparent 8px 22px);
+}
+.home-theme-midnight {
+  --roof: oklch(45% 0.12 280); --wall: oklch(26% 0.06 270); --ink: oklch(92% 0.04 90); --plate: oklch(30% 0.07 270);
+  --pat: radial-gradient(oklch(95% 0.08 90 / 0.8) 1px, transparent 1.6px) 0 0 / 23px 23px,
+    radial-gradient(oklch(95% 0.02 270 / 0.5) 0.8px, transparent 1.2px) 11px 7px / 31px 31px;
+}
+.home-theme-kraft {
+  --roof: oklch(42% 0.06 55); --wall: oklch(74% 0.07 70); --ink: oklch(25% 0.03 50); --plate: oklch(92% 0.03 85);
+  --pat: repeating-linear-gradient(0deg, oklch(66% 0.07 65 / 0.35) 0 1px, transparent 1px 5px);
+}
+.home-theme-ocean {
+  --roof: oklch(55% 0.12 235); --wall: oklch(93% 0.04 205); --ink: oklch(30% 0.08 240);
+  --pat: radial-gradient(circle at 50% 120%, transparent 9px, oklch(75% 0.08 210 / 0.45) 10px 11px, transparent 12px) 0 0 / 24px 14px;
+}
+.home-theme-sunset {
+  --roof: oklch(52% 0.16 345); --wall: oklch(88% 0.08 60); --ink: oklch(30% 0.09 20);
+  --pat: linear-gradient(180deg, oklch(86% 0.11 75 / 0.6), oklch(78% 0.12 20 / 0.45));
+}
+.home-theme-arcade {
+  --roof: oklch(70% 0.2 330); --wall: oklch(18% 0.03 290); --ink: oklch(88% 0.17 140); --plate: oklch(22% 0.05 290);
+  --pat: linear-gradient(oklch(70% 0.2 330 / 0.25) 1px, transparent 1px) 0 0 / 20px 20px,
+    linear-gradient(90deg, oklch(80% 0.15 200 / 0.25) 1px, transparent 1px) 0 0 / 20px 20px;
+}
+.home-theme-notebook {
+  --roof: oklch(60% 0.14 255); --wall: oklch(99% 0.005 90); --ink: oklch(32% 0.06 260);
+  --pat: linear-gradient(90deg, transparent 22px, oklch(70% 0.15 20 / 0.5) 22px 24px, transparent 24px),
+    repeating-linear-gradient(180deg, transparent 0 19px, oklch(78% 0.07 240 / 0.6) 19px 20px);
+}
+
+/* Theme swatches in pickers reuse the house variables. */
+.swatch { background: var(--pat), var(--wall); border: 2px solid var(--ink); border-top: 8px solid var(--roof); }
+
+/* ------------------------------------------------------------- editor */
+
+.editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 1rem; align-items: start; }
+@media (max-width: 1023px) { .editor-grid { grid-template-columns: minmax(0, 1fr); } }
+.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 0.6rem; }
+.cart-item { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto auto; gap: 0.5rem; align-items: center; }
+.cart-item.unusable { opacity: 0.5; }
+.cart-thumb { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 0.6rem; padding: 3px; cursor: pointer; }
+.cart-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.slider-row { display: grid; grid-template-columns: 88px 1fr 64px; gap: 0.5rem; align-items: center; font-size: 0.85rem; }
+.slider-row output { text-align: right; font-variant-numeric: tabular-nums; opacity: 0.7; cursor: pointer; }
+.preset { cursor: pointer; text-align: center; font-size: 0.72rem; }
+.preset .art { position: relative; aspect-ratio: 1; }
+.preset .art img { position: absolute; inset: 8%; width: 84%; height: 84%; object-fit: contain; }
+.preset.on { outline: 3px solid var(--color-primary); outline-offset: 1px; border-radius: 0.6rem; }
+#edimg { transition: opacity 0.15s; }
+#edimg.loading { opacity: 0.45; }
+.sheet-page { background: #fff; border-radius: 4px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); width: 100%; }
+dialog.modal .modal-box { max-height: calc(100dvh - 2rem); }
+.ed-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 1.25rem; }
+@media (max-width: 767px) { .ed-layout { grid-template-columns: minmax(0, 1fr); } }
+.ed-stage { position: relative; min-height: 280px; height: 46vh; border-radius: 1rem; }
+.ed-stage img { position: absolute; inset: 1rem; width: calc(100% - 2rem); height: calc(100% - 2rem); object-fit: contain; }
+
+/* ------------------------------------------------- inline-edit sticker cards */
+.sticker-tile.editable .art { display: block; }
+.inline-edit {
+  display: block; width: 100%; margin-top: 0.3rem; padding: 0.1rem 0.3rem;
+  background: transparent; border: 1px solid transparent; border-radius: 0.4rem;
+  color: inherit; text-overflow: ellipsis;
+}
+.inline-edit:hover { border-color: color-mix(in oklch, var(--color-base-content) 25%, transparent); }
+.inline-edit:focus { outline: none; border-color: var(--color-primary); background: var(--color-base-200); }
+.inline-edit::placeholder { opacity: 0.45; font-style: italic; }
+.tag-box { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.3rem; cursor: text; min-height: 1.4rem; }
+.tag-chip {
+  display: inline-flex; align-items: center; gap: 0.15rem; font-size: 0.7rem; line-height: 1;
+  padding: 0.2rem 0.35rem; border-radius: 999px;
+  background: color-mix(in oklch, var(--color-secondary) 22%, transparent);
+}
+.tag-chip button { opacity: 0.55; cursor: pointer; font-size: 0.8rem; line-height: 1; }
+.tag-chip button:hover { opacity: 1; }
+.tag-input {
+  flex: 1; min-width: 3.5rem; font-size: 0.7rem; padding: 0.15rem 0.3rem;
+  background: transparent; border: 1px dashed transparent; border-radius: 0.4rem;
+}
+.tag-input:focus { outline: none; border-color: var(--color-primary); }
+.tag-input::placeholder { opacity: 0.45; }
+
+/* Small cards that fill the whole row, however wide the window is. */
+.mine-grid { display: grid; gap: 0.6rem; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); }
+.mine-grid .sticker-tile { padding: 0.4rem; font-size: 0.8rem; }
+.mine-grid .sticker-tile .art img { inset: 6%; width: 88%; height: 88%; }
+.mine-grid .badge, .mine-grid .select { font-size: 0.68rem; }
+
+/* ------------------------------------------------------- bulk selection */
+.mine-grid .sticker-tile { cursor: pointer; }
+.mine-grid .sticker-tile.selected {
+  border-color: var(--color-primary);
+  background: color-mix(in oklch, var(--color-primary) 10%, var(--color-base-100));
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+.sel-mark {
+  position: absolute; top: 0.3rem; left: 0.3rem; width: 1.3rem; height: 1.3rem; border-radius: 999px;
+  display: grid; place-items: center; font-size: 0.8rem; font-weight: 700;
+  border: 2px solid var(--color-base-content); background: var(--color-base-100); color: transparent;
+}
+.sticker-tile.selected .sel-mark { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-primary-content); }
+.open-link {
+  position: absolute; top: 0.3rem; right: 0.3rem; width: 1.3rem; height: 1.3rem; border-radius: 999px;
+  display: grid; place-items: center; font-size: 0.8rem; background: var(--color-base-100);
+  border: 1px solid color-mix(in oklch, var(--color-base-content) 30%, transparent); opacity: 0;
+}
+.sticker-tile:hover .open-link, .open-link:focus { opacity: 1; }
+.bulk-bar {
+  position: sticky; top: 0.5rem; z-index: 20; margin-bottom: 0.75rem; padding: 0.5rem 0.75rem;
+  background: var(--color-base-100); border: 2px solid var(--color-base-content); border-radius: 1rem;
+  box-shadow: 3px 3px 0 var(--color-base-content);
+}
+
+/* ---------------------------------------------------- home page: members + sheets */
+.member { position: relative; width: 3rem; height: 3rem; border-radius: 0.6rem; }
+.member img { position: absolute; inset: 8%; width: 84%; height: 84%; object-fit: contain; }
+.member button {
+  position: absolute; top: -0.3rem; right: -0.3rem; width: 1.1rem; height: 1.1rem; border-radius: 999px;
+  font-size: 0.65rem; line-height: 1; display: none; place-items: center; cursor: pointer;
+  background: var(--color-error); color: var(--color-error-content);
+}
+.member:hover button, .member button:focus { display: grid; }
+.member.unusable { opacity: 0.4; }
+.sheet-card { display: flex; gap: 0.75rem; padding: 0.5rem; border: 2px solid color-mix(in oklch, var(--color-base-content) 18%, transparent); border-radius: 1rem; }
+.sheet-thumb { flex: none; width: 4.5rem; height: 6rem; display: grid; place-items: center; border-radius: 0.5rem; overflow: hidden; background: white; border: 1px solid color-mix(in oklch, var(--color-base-content) 25%, transparent); }
+.sheet-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+
+/* Home page: the home and its sheets on the left, the sticker picker on the right. */
+.editor-grid-flip { grid-template-columns: 420px minmax(0, 1fr); }
+@media (max-width: 1023px) { .editor-grid-flip { grid-template-columns: minmax(0, 1fr); } }

@@ -1,0 +1,118 @@
+{% extends "base.html.jinja" %}
+{% from "_macros.html.jinja" import house %}
+{% block content %}
+<section class="grid md:grid-cols-[1.1fr_1fr] gap-8 items-center py-6 md:py-10">
+  <div>
+    <p class="badge badge-accent badge-lg border-2 border-base-content font-bold mb-4">print · cut · stick</p>
+    <h1 class="font-display text-5xl md:text-6xl leading-[0.95]">Every sticker<br>needs a <span class="text-primary">home</span>.</h1>
+    <p class="mt-5 text-lg text-base-content/80 max-w-prose">
+      Gather your own PNGs and picks from the shared library into themed collections called
+      <strong>homes</strong>. Tweak each sticker's size, colours and cut line, then download a
+      print-ready A4 sheet that a scan-to-cut machine cuts in one go.
+    </p>
+    <div class="mt-6 flex flex-wrap gap-3">
+      {% if user %}
+      <a href="/homes" class="btn btn-primary btn-lg btn-pop">Build a home</a>
+      {% else %}
+      <a href="/auth/login?next=/homes" class="btn btn-primary btn-lg btn-pop">Start with Mastodon</a>
+      {% endif %}
+      <a href="/library" class="btn btn-lg btn-pop bg-base-100">Browse the library</a>
+    </div>
+  </div>
+  <div class="relative">
+    <div class="house big home-theme-candy">
+      <div class="roof"><span class="chimney"></span></div>
+      <div class="walls">
+        <div class="collage tilt min-h-56">
+          {% for s in stickers[:8] %}<img class="die-cut" src="/img/{{ s.image_sha }}.webp" alt="{{ s.name }}" />
+          {% else %}
+          {% for c in ['oklch(70% .18 30)', 'oklch(80% .15 90)', 'oklch(68% .12 190)', 'oklch(65% .15 300)', 'oklch(72% .16 145)', 'oklch(75% .14 350)'] %}
+          <svg class="die-cut w-20 h-20" viewBox="0 0 100 100"><path fill="{{ c }}" d="M50 6l12 26 28 4-20 20 5 28-25-13-25 13 5-28L10 36l28-4z"/></svg>
+          {% endfor %}
+          {% endfor %}
+        </div>
+        <div class="plate">🏡 your stickers live here</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{# One sticker picture: a public sticker if there are any, else a coloured star. #}
+{% macro pic(i, cls='') -%}
+{% set colors = ['oklch(70% .18 30)', 'oklch(80% .15 90)', 'oklch(68% .12 190)', 'oklch(65% .15 300)', 'oklch(72% .16 145)', 'oklch(75% .14 350)'] %}
+{% if stickers %}{% set s = stickers[i % stickers|length] %}<img class="{{ cls }}" src="/img/{{ s.image_sha }}.webp" alt="" loading="lazy" />
+{% else %}<svg class="{{ cls }}" viewBox="0 0 100 100" aria-hidden="true"><path fill="{{ colors[i % 6] }}" d="M50 6l12 26 28 4-20 20 5 28-25-13-25 13 5-28L10 36l28-4z"/></svg>{% endif %}
+{%- endmacro %}
+
+<section class="mt-8 mb-4">
+  <h2 class="font-display text-3xl md:text-4xl">From a pile of PNGs to a sheet your machine can cut</h2>
+  <p class="mt-2 text-base-content/75 max-w-prose">Three steps, all in the browser. No design software, no tracing cut paths by hand.</p>
+</section>
+<section class="grid lg:grid-cols-3 gap-6">
+  <div class="panel p-5 flex flex-col">
+    <div class="w-10 h-10 rounded-full bg-accent border-2 border-base-content grid place-items-center font-display text-xl">1</div>
+    <h3 class="font-display text-2xl mt-3">Collect</h3>
+    <div class="grid grid-cols-3 gap-2 my-4 text-center text-xs font-semibold">
+      <div class="rounded-xl border-2 border-base-content bg-base-200 p-2"><div class="checker rounded-lg h-14 grid place-items-center">{{ pic(0, 'die-cut h-11 w-11 object-contain') }}</div><div class="mt-1">Your stash</div><div class="font-normal text-base-content/60">private</div></div>
+      <div class="rounded-xl border-2 border-base-content bg-base-200 p-2"><div class="checker rounded-lg h-14 grid place-items-center">{{ pic(1, 'die-cut h-11 w-11 object-contain') }}</div><div class="mt-1">Library</div><div class="font-normal text-base-content/60">shared</div></div>
+      <div class="rounded-xl border-2 border-base-content bg-base-200 p-2"><div class="checker rounded-lg h-14 grid place-items-center">🏡</div><div class="mt-1">Open houses</div><div class="font-normal text-base-content/60">clone</div></div>
+    </div>
+    <ul class="text-base-content/80 space-y-1.5 text-sm list-disc pl-4 marker:text-primary">
+      <li><strong>Upload</strong> PNGs, JPEGs or an image URL into your private stash. Nobody sees them until you share.</li>
+      <li><strong>Browse the public library</strong>: approved stickers with credits and licences. Like your favourites.</li>
+      <li><strong>Visit open houses</strong>: public collections other people have put together. Clone one as a starting point.</li>
+      <li>Group designs into themed <strong>homes</strong>.</li>
+    </ul>
+  </div>
+
+  <div class="panel p-5 flex flex-col">
+    <div class="w-10 h-10 rounded-full bg-accent border-2 border-base-content grid place-items-center font-display text-xl">2</div>
+    <h3 class="font-display text-2xl mt-3">Decorate</h3>
+    <div class="flex items-center justify-center gap-3 my-4">
+      <div class="text-center text-xs font-semibold"><div class="checker rounded-xl border-2 border-base-content p-3">{{ pic(2, 'h-24 w-24 object-contain') }}</div><div class="mt-1">your image</div></div>
+      <div class="font-display text-3xl" aria-hidden="true">→</div>
+      <div class="text-center text-xs font-semibold"><div class="bg-base-200 rounded-xl border-2 border-base-content p-3">{{ pic(2, 'outlined h-24 w-24 object-contain') }}</div><div class="mt-1">sticker + cut line</div></div>
+    </div>
+    <ul class="text-base-content/80 space-y-1.5 text-sm list-disc pl-4 marker:text-primary">
+      <li>Set each sticker's <strong>size</strong> and <strong>number of copies</strong>.</li>
+      <li>Add <strong>filters</strong> and a white border, with a live preview.</li>
+      <li>Pick the <strong>cut line</strong>: follow the art, circle or box, smooth, zigzag or scalloped.</li>
+      <li>Make as many <strong>sheets</strong> per home as you like.</li>
+    </ul>
+  </div>
+
+  <div class="panel p-5 flex flex-col">
+    <div class="w-10 h-10 rounded-full bg-accent border-2 border-base-content grid place-items-center font-display text-xl">3</div>
+    <h3 class="font-display text-2xl mt-3">Print &amp; cut</h3>
+    <div class="my-4 mx-auto w-44 aspect-[210/297] bg-white border-2 border-base-content shadow-md rounded-sm p-3 grid grid-cols-3 content-start gap-2 relative" role="img" aria-label="Example A4 sheet of stickers">
+      {% for i in range(12) %}<div class="grid place-items-center {{ 'col-span-2 row-span-2' if i in [0, 7] else '' }}">{{ pic(i + 3, 'outlined w-full max-h-16 object-contain') }}</div>{% endfor %}
+      <span class="absolute left-1 top-1 w-2 h-2 border-l-2 border-t-2 border-base-content" aria-hidden="true"></span>
+      <span class="absolute right-1 top-1 w-2 h-2 border-r-2 border-t-2 border-base-content" aria-hidden="true"></span>
+      <span class="absolute left-1 bottom-1 w-2 h-2 border-l-2 border-b-2 border-base-content" aria-hidden="true"></span>
+      <span class="absolute right-1 bottom-1 w-2 h-2 border-r-2 border-b-2 border-base-content" aria-hidden="true"></span>
+    </div>
+    <ul class="text-base-content/80 space-y-1.5 text-sm list-disc pl-4 marker:text-primary">
+      <li>Stickers are <strong>nested by their real shape</strong> across A4 pages to waste less paper.</li>
+      <li>Download the <strong>PDF</strong> and print at 100%.</li>
+      <li>Let a ScanNCut-style machine <strong>find the outlines</strong> and cut in one pass.</li>
+      <li>Share the sheet from a public home so others can print it too.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="mt-14">
+  <div class="flex items-end justify-between mb-4"><h2 class="font-display text-3xl">Open houses</h2>
+    <a href="/houses" class="link font-semibold">see all →</a></div>
+  {% if homes %}
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">
+    {% for h in homes %}
+    <div>{{ house(h, covers) }}
+      <p class="text-xs mt-2 text-base-content/70 truncate">by <a class="link" href="/user/{{ h.owner_acct }}">@{{ h.owner_acct }}</a></p>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="panel p-6 text-base-content/70">No public homes yet. Be the first to throw the doors open.</div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html.jinja" %}
+{% block title %}Report received · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="max-w-lg mx-auto panel p-8 text-center mt-6">
+  <div class="text-5xl">📬</div>
+  <h1 class="font-display text-3xl mt-2">Got it, thank you</h1>
+  <p class="mt-3 text-base-content/80">Your report (#{{ claim.id }}) is in the queue. A person reviews every report and replies to {{ claim.email }} if we need more details.</p>
+  <a href="/" class="btn btn-pop mt-5">Back home</a>
+</div>
+{% endblock %}

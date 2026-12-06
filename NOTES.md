@@ -1,0 +1,128 @@
+# Implementation notes
+
+Why things are the way they are. First iteration: 2026-12-06.
+
+## Decisions taken with the owner
+
+- **No AI upscaling in v1.** stork has no GPU; Real-ESRGAN on CPU takes minutes
+  per image. Sources are enlarged by plain resampling, and the editor and the
+  cart flag "soft ×N" past 1.15× (same threshold as sticker-sheet's auto mode).
+  Uploads are stored at up to 4000 px, so a later GPU worker can upscale the
+  stored originals without a migration. If that worker is added (e.g. on
+  bulbul), it should *pull* jobs from the public site over HTTPS. stork must
+  never reach into the fleet (one-way trust, see /etc/nixos/CLAUDE.md).
+- **Public homes show everything in them**, the owner's unreviewed private
+  stickers included. Reports and claims plus admin takedowns cover abuse.
+  `services.can_view_image` encodes this rule: an image is visible if a sticker
+  using it is public, or sits in a public, non-hidden home of a non-banned
+  owner. A clone of someone's home skips the stickers the cloner can't use (the
+  original owner's private ones), so private uploads don't spread by cloning.
+- **Private repo** for now.
+
+## Upload safety
+
+- Every upload (file or URL) goes through `storage.normalise`: a Pillow decode
+  with a 64 MP cap (the DecompressionBombWarning is turned into an error), an
+  allow-list of formats (PNG/JPEG/WebP/GIF, first frame only), EXIF rotation,
+  RGBA, a trim to visible pixels, a downscale to ≤ 4000 px, then a *fresh* PNG
+  encode with no metadata. Bytes the user sent are never stored or served back.
+  At most two decodes run at once (`_decode_slots`).
+- 64 MP, not 40: dex's own `cat.png` is 48 MP. stork has 31 GB RAM / 8 cores.
+- Images are served only through `/img/<sha>.(png|webp)`, which checks access.
+  Public images get `immutable` caching; private ones get `private, max-age=3600`.
+- Quotas: per-user count, bytes (re-encoded size), uploads/hour; a site-wide
+  free-disk floor refuses *new* images (dedup hits still work).
+- **URL import SSRF defence** (`storage.fetch_url`): http(s) only, ports 80/443
+  only, no userinfo, every resolved address must be `is_global` (that also
+  covers loopback, RFC 1918, link-local/metadata 169.254, CGNAT/Tailscale
+  100.64/10, ULA and v6 loopback). The request goes **to the checked IP**, with
+  the original Host header and TLS SNI, which closes the DNS-rebinding window.
+  Redirects are followed by hand (max 3), each hop re-checked. The body is
+  streamed and cut off at the size limit, with a 10 s timeout. On stork,
+  `rootless-podman-egress` additionally blocks the tailnet, LAN and host from
+  the container.
+- Upload filenames are only used to derive a display name (sanitised); never
+  for paths.
+
+## Rendering
+
+- **Builds run in a child process, one at a time.** `pipeline.nest` forks a
+  ProcessPool (fork context, and it relies on fork to share `_CTX` without
+  pickling). Forking the multi-threaded uvicorn process can deadlock on locks
+  held by other threads; the child is single-threaded, so it can fork safely.
+  The child also gets `RLIMIT_AS` = 6 GB and a 240 s wall-clock timeout.
+- The queue is in sqlite (`exports`), driven by the app's background loop
+  (every 2 s). On startup `running` rows go back to `queued`. **Run exactly one
+  uvicorn worker** (`homes serve` forces it): more than one would run two loops
+  and could double-claim a job. (`claim_next_export` isn't atomic across
+  processes. Make it an `UPDATE ... RETURNING` before ever scaling out.)
+- Live sticker previews (`/api/preview`) run in-process at ~450 px on a cached
+  900 px copy of the source, with at most two at once and an in-memory LRU.
+  They need login; the editor debounces slider moves by 180 ms.
+- `pipeline.py` is the ported sticker-sheet code (ruff-formatted, otherwise
+  unchanged apart from `args` → `Options` and errors → `LayoutError`). Keep
+  `apply_fx` in step with `editor.js`'s `fxStyle`: the browser preview of
+  filters must match the print.
+- Sheet options exposed to users are clamped (`OPTION_LIMITS`): gap ≥ 2 mm,
+  margin 5-30 mm, angle step 5-90°. dpi is fixed at 360; per-border limits are
+  the cutter limits from sticker-sheet (`BORDER_LIMITS`). Caps per home: 80
+  entries, 300 copies.
+
+## Web
+
+- Same CSP as giveaway.quest (`script-src 'self'`, no inline anything) plus
+  `blob:` in img-src for local upload previews. Everything interactive is in
+  `static/app.js` (data-attributes) and `static/editor.js`.
+- JSON/multipart API calls send the CSRF token in `x-csrftoken`, read from the
+  `<meta name="csrf-token">` in base.html (`csrf_token()` Jinja callable).
+- Litestar gotchas hit here: a query param named `scope` collides with the
+  reserved ASGI `scope` kwarg (the library uses `?tab=mine`). Path params need
+  `FromPath[...]` and JSON bodies `Annotated[..., Body()]`, or Litestar emits a
+  deprecation warning (the tests run with `-W error::DeprecationWarning`).
+  `TestClient.set_session_data({})` *merges*, so it doesn't log out; tests use
+  `logout()` (sets `user_id` to None).
+- `request_max_body_size` = (max_upload_mb × 20 files + 1) MB.
+- Admin routes 404 for non-admins (guard), so the area isn't advertised.
+
+## Homes, designs and sheets (schema v3)
+
+- A **home** collects *designs* (`home_stickers`: just which stickers). It has any
+  number of **sheets** (`sheets` + `sheet_items`): each is its own print layout
+  with per-sticker size, copies, filters, cut line and page options. Builds
+  (`exports`) belong to a sheet (`exports.sheet_id`).
+- Pages: `/user/<acct>/home/<slug>` (designs + each sheet's newest PDF),
+  `.../edit` (pick designs, manage sheets), `.../sheet/<id>/edit` (the layout
+  editor, `static/editor.js`). Pick/remove: `static/home-edit.js`.
+- A sheet can only use stickers that are in its home; removing a design from a
+  home removes its entries from the home's sheets. Public visitors see only
+  sheets that have a PDF; the owner also sees the "edited since built" flag.
+- Migration v3 turned every old home into designs + a "Sheet 1" with its old
+  layout and builds. `homes.options` is unused now. Back up the db before the
+  first start on an existing install.
+
+## Library editing
+
+- "Mine" is edited inline (`static/library.js`): name, credit, tag chips, licence
+  select and the private/public badge each save on their own via
+  `PATCH /api/stickers/<id>` and `POST .../submit|withdraw`, `DELETE`. The old
+  form routes (`/stickers/<id>/edit` etc.) still exist for no-JS use.
+- Licence (`stickers.license`, keys in `services.LICENSES`) defaults to CC0.
+  `arr` (all rights reserved) can't be submitted to the public library.
+- Uploads start as soon as files are chosen/dropped, in batches of 5 per request
+  (the write rate limit counts requests, not files).
+
+## Follow-ups
+
+- Deploy wiring on stork: the `giveaway-quest` treatment (compose unit, tag
+  deploy timer, cloudflared.env split, B2 backups). `data/images` is immutable
+  content-addressed files, so back it up with `rclone copy --immutable` beside
+  the db snapshot.
+- Notify uploaders of review decisions (Mastodon DM from a site account, like
+  gq's winner DMs)?
+- A GPU upscale worker (see above), and "remove plain background" for JPEGs.
+- Per-sticker report links in the library (today: one report link per home page,
+  and the claims form takes any URL).
+- Delete-account flow (today: an admin bans; there's no self-serve deletion).
+- `exports` and `home_items` keep a sticker alive only while it exists: deleting
+  a public sticker removes it from *other* users' homes (cascade). The library
+  "Delete" confirm says so; consider soft-retiring public stickers instead.

@@ -1,0 +1,113 @@
+{% extends "base.html.jinja" %}
+{% block title %}{{ sheet.title }} · {{ home.title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div id="editor" data-sheet-id="{{ sheet.id }}" data-home-edit="{{ home_url(home) }}/edit">
+  <div class="flex flex-wrap items-center gap-3 mb-4">
+    <div class="house home-theme-{{ home.theme }} swatch w-12 h-12 rounded-xl"></div>
+    <div class="min-w-0">
+      <p class="text-sm text-base-content/70"><a class="link" href="{{ home_url(home) }}/edit">← {% if home.emoji %}{{ home.emoji }} {% endif %}{{ home.title }}</a>
+        · <span id="savestate">saved</span></p>
+      <input id="sheettitle" class="inline-edit font-display text-3xl !w-auto min-w-48" value="{{ sheet.title }}" maxlength="60" aria-label="Sheet name" />
+    </div>
+    <a class="btn btn-sm btn-pop bg-base-100 ml-auto" href="{{ home_url(home) }}/edit">Add or remove stickers</a>
+  </div>
+
+  <div class="editor-grid">
+    <!-- the home's stickers -->
+    <section class="panel p-4 min-w-0">
+      <div class="flex flex-wrap gap-2 items-center mb-3">
+        <h2 class="font-display text-xl">Stickers in {{ home.title }}</h2>
+        <input type="search" id="q" class="input input-sm flex-1 min-w-36" placeholder="Filter…" />
+        <label class="flex items-center gap-1 text-sm" title="Size new stickers start at">Size
+          <input type="number" id="defsize" min="5" max="270" step="1" class="input input-sm w-16" /> mm</label>
+      </div>
+      <div id="libnote" class="text-sm text-base-content/60 mb-2"></div>
+      <div id="grid" class="lib-grid"></div>
+    </section>
+
+    <!-- the sheet -->
+    <aside class="space-y-4 lg:sticky lg:top-20">
+      <section class="panel p-4">
+        <div class="flex items-center gap-2 mb-3">
+          <h2 class="font-display text-xl flex-1" id="carthead">On this sheet</h2>
+          <button class="btn btn-xs" id="sizeall" title="Set every entry to the default size">All to default size</button>
+          <button class="btn btn-xs" id="clear">Clear</button>
+        </div>
+        <div id="cart" class="space-y-1.5 max-h-[42vh] overflow-auto pr-1"></div>
+      </section>
+      <section class="panel p-4">
+        <details id="sheetopts"><summary class="font-display text-lg cursor-pointer">Sheet settings</summary>
+          <div class="grid grid-cols-2 gap-x-4 gap-y-2 mt-3 text-sm">
+            <label class="flex justify-between items-center gap-2">Gap (mm)<input type="number" id="gap" step="0.5" class="input input-xs w-16" /></label>
+            <label class="flex justify-between items-center gap-2">Margin (mm)<input type="number" id="margin" step="1" class="input input-xs w-16" /></label>
+            <label class="flex justify-between items-center gap-2">Angle step<input type="number" id="angle_step" step="5" class="input input-xs w-16" /></label>
+            <span></span>
+            <label class="flex justify-between items-center gap-2">Rotate stickers<input type="checkbox" id="rotate" class="toggle toggle-sm" /></label>
+            <label class="flex justify-between items-center gap-2">Fill page<input type="checkbox" id="fill" class="toggle toggle-sm" /></label>
+          </div>
+        </details>
+      </section>
+      <section class="panel p-4">
+        <div class="flex flex-wrap gap-2 items-center">
+          <button class="btn btn-primary btn-pop" id="build">Build sheet</button>
+          <a class="btn btn-secondary btn-pop hidden" id="openpdf" target="_blank" rel="noopener">Open PDF</a>
+        </div>
+        <div id="status" class="text-sm mt-3 min-h-5"></div>
+        <div id="pages" class="space-y-3 mt-3"></div>
+      </section>
+    </aside>
+  </div>
+
+  <!-- sticker editor -->
+  <dialog id="ed" class="modal">
+    <div class="modal-box max-w-4xl p-0 panel">
+      <div class="ed-layout p-5">
+        <div class="flex flex-col gap-3 min-w-0">
+          <h3 class="font-display text-2xl truncate" id="edname"></h3>
+          <div class="ed-stage checker"><img id="edimg" alt="" /></div>
+          <div id="edinfo" class="text-xs text-base-content/70"></div>
+          <div class="flex flex-wrap gap-4">
+            <label class="flex items-center gap-2 text-sm">Size <input type="number" id="edsize" min="5" max="270" step="1" class="input input-sm w-20" /> mm</label>
+            <label class="flex items-center gap-2 text-sm">Copies <input type="number" id="edcount" min="1" max="99" step="1" class="input input-sm w-16" /></label>
+          </div>
+          <div id="edsoft" class="text-xs"></div>
+        </div>
+        <div class="flex flex-col gap-4 min-w-0">
+          <div>
+            <div class="text-xs uppercase tracking-wider text-base-content/60 mb-1.5">Transform</div>
+            <div class="flex gap-2">
+              <button class="btn btn-xs" data-tog="flip_h" title="Mirror left–right">⇋ Mirror</button>
+              <button class="btn btn-xs" data-tog="flip_v" title="Flip upside down">⇵ Flip</button>
+            </div>
+          </div>
+          <div>
+            <div class="text-xs uppercase tracking-wider text-base-content/60 mb-1.5">Filter</div>
+            <div class="grid grid-cols-4 gap-1.5" id="presets"></div>
+          </div>
+          <div>
+            <div class="text-xs uppercase tracking-wider text-base-content/60 mb-1.5">Adjust <span class="normal-case tracking-normal">(click a value to reset)</span></div>
+            <div id="sliders" class="space-y-1"></div>
+            <label class="flex items-center gap-2 text-sm mt-2"><input type="checkbox" id="fx_invert" class="checkbox checkbox-xs" /> Invert colours</label>
+          </div>
+          <div>
+            <div class="text-xs uppercase tracking-wider text-base-content/60 mb-1.5">Cut line</div>
+            <div class="flex flex-wrap gap-2"><div class="join" id="shapes"></div><div class="join" id="edges"></div></div>
+            <div id="bsliders" class="space-y-1 mt-2"></div>
+            <p class="text-[11px] text-base-content/60 mt-2">Limits keep the line findable by a cutter's 200 dpi scan: ≥ 1 mm clear of the art, ≥ 1 pt thick, teeth ≥ 4 mm and no deeper than half their length.</p>
+          </div>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2 items-center border-t-2 border-base-content p-4">
+        <button class="btn btn-sm" id="edreset">Reset all</button>
+        <span class="flex-1"></span>
+        <button class="btn btn-sm" id="edcancel">Cancel</button>
+        <button class="btn btn-sm" id="edcopy" title="Keep the original entry and add this as a new one">Add as new</button>
+        <button class="btn btn-sm btn-primary" id="edok"></button>
+      </div>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+  </dialog>
+
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/editor.js?v={{ version }}"></script>{% endblock %}

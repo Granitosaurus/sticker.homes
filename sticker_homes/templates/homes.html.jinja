@@ -1,0 +1,51 @@
+{% extends "base.html.jinja" %}
+{% from "_macros.html.jinja" import house %}
+{% block title %}My homes · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="grid lg:grid-cols-[1fr_340px] gap-8 items-start">
+  <section>
+    <h1 class="font-display text-4xl mb-5">My homes</h1>
+    {% if homes %}
+    <div class="grid grid-cols-2 sm:grid-cols-3 gap-6">
+      {% for h in homes %}
+      <div>
+        {{ house(h, covers) }}
+        <div class="flex items-center justify-between mt-2 text-sm">
+          <span class="badge {{ 'badge-success' if h.is_public else 'badge-ghost' }} badge-sm">{{ 'public' if h.is_public else 'private' }}{{ ' · hidden by admin' if h.hidden }}</span>
+          <a class="btn btn-xs btn-pop bg-base-100" href="{{ home_url(h) }}/edit">Edit</a>
+        </div>
+        <p class="text-xs text-base-content/60 mt-1">{{ h.sticker_count }} sticker{{ 's' if h.sticker_count != 1 }} · {{ h.sheet_count }} sheet{{ 's' if h.sheet_count != 1 }}</p>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="panel p-8 text-base-content/70">No homes yet. Make your first one →</div>
+    {% endif %}
+  </section>
+
+  <aside class="panel p-5 lg:sticky lg:top-20">
+    <h2 class="font-display text-2xl">New home</h2>
+    <form method="post" action="/homes" class="space-y-3 mt-3">
+      {{ csrf_input | safe }}
+      <div class="flex gap-2">
+        <input name="emoji" maxlength="8" class="input w-16 text-center text-xl" placeholder="🏡" aria-label="Emoji" />
+        <input name="title" required maxlength="60" class="input flex-1" placeholder="Favourite stickers" aria-label="Name" />
+      </div>
+      <textarea name="blurb" maxlength="500" rows="2" class="textarea w-full" placeholder="What lives here? (optional)"></textarea>
+      <fieldset>
+        <legend class="text-sm font-semibold mb-2">Style</legend>
+        <div class="grid grid-cols-4 gap-2">
+          {% for key, (label, desc) in themes.items() %}
+          <label class="cursor-pointer text-center text-xs" title="{{ desc }}">
+            <input type="radio" name="theme" value="{{ key }}" class="peer sr-only" {{ 'checked' if loop.first }} />
+            <span class="house home-theme-{{ key }} swatch h-10 rounded-lg peer-checked:ring-4 peer-checked:ring-primary"></span>
+            <span class="block mt-1 peer-checked:font-bold peer-checked:text-primary">{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <button class="btn btn-primary w-full btn-pop">Build it</button>
+    </form>
+  </aside>
+</div>
+{% endblock %}

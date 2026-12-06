@@ -1,0 +1,101 @@
+{% extends "base.html.jinja" %}
+{% block title %}Editing {{ home.title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div id="home-editor" data-home-id="{{ home.id }}">
+  <div class="flex flex-wrap items-center gap-3 mb-4">
+    <div class="house home-theme-{{ home.theme }} swatch w-12 h-12 rounded-xl"></div>
+    <div class="min-w-0">
+      <h1 class="font-display text-3xl truncate">{% if home.emoji %}{{ home.emoji }} {% endif %}{{ home.title }}</h1>
+      <p class="text-sm text-base-content/70">
+        <span class="badge badge-sm {{ 'badge-success' if home.is_public else 'badge-ghost' }}">{{ 'public' if home.is_public else 'private' }}</span>
+        <a class="link ml-1" href="{{ home_url(home) }}">view page</a>
+      </p>
+    </div>
+    <button class="btn btn-sm btn-pop bg-base-100 ml-auto" data-open="settings">Home settings</button>
+  </div>
+
+  <div class="editor-grid editor-grid-flip">
+    <!-- what's in the home, and its sheets -->
+    <aside class="space-y-4 min-w-0 lg:sticky lg:top-20">
+      <section class="panel p-4">
+        <div class="flex items-center gap-2 mb-3">
+          <h2 class="font-display text-xl flex-1" id="homehead">In this home</h2>
+          <button class="btn btn-xs" id="removeall">Remove all</button>
+        </div>
+        <div id="members" class="flex flex-wrap gap-1.5 max-h-44 overflow-auto"></div>
+      </section>
+      <section class="panel p-4">
+        <div class="flex items-center gap-2 mb-3">
+          <h2 class="font-display text-xl flex-1">Sheets</h2>
+          <button class="btn btn-sm btn-primary btn-pop" id="newsheet">Build a sheet</button>
+        </div>
+        <p class="text-xs text-base-content/60 mb-3">A sheet is a print layout of this home's stickers: pick sizes, copies and cut lines, then export a PDF. A home can have several.</p>
+        <div id="sheets" class="space-y-3"></div>
+        <div id="sheetmsg" class="text-sm text-error mt-2"></div>
+      </section>
+    </aside>
+
+    <!-- add stickers to the home -->
+    <section class="panel p-4 min-w-0">
+      <div class="flex flex-wrap gap-2 items-center mb-3">
+        <h2 class="font-display text-xl mr-1">Add</h2>
+        <div role="tablist" class="tabs tabs-box tabs-sm border-2 border-base-content">
+          <button role="tab" class="tab tab-active" data-scope="mine">My stickers</button>
+          <button role="tab" class="tab" data-scope="public">Public library</button>
+        </div>
+        <label class="btn btn-sm btn-secondary btn-pop ml-auto" title="Upload images into My stickers and this home">
+          + Upload<input type="file" id="upload" multiple accept="image/png,image/jpeg,image/webp,image/gif" class="sr-only" /></label>
+      </div>
+      <form id="searchform" class="flex gap-2 mb-2" role="search">
+        <input type="search" id="q" class="input input-sm flex-1" placeholder="Filter your stickers…" aria-label="Search" autocomplete="off" />
+        <button class="btn btn-sm hidden" id="searchbtn">Search</button>
+      </form>
+      <p class="text-xs text-base-content/60 mb-3">Click a sticker to put it in this home, click again to take it out. <span id="uploadstatus" role="status"></span></p>
+      <div id="libnote" class="text-sm text-base-content/60 mb-2"></div>
+      <div id="grid" class="lib-grid"></div>
+      <div class="text-center mt-3"><button class="btn btn-sm hidden" id="more">Load more</button></div>
+    </section>
+
+  </div>
+
+  <!-- home settings -->
+  <dialog id="settings" class="modal">
+    <div class="modal-box panel max-w-lg">
+      <h3 class="font-display text-2xl mb-3">Home settings</h3>
+      <form method="post" action="/homes/{{ home.id }}/settings" class="space-y-3">
+        {{ csrf_input | safe }}
+        <div class="flex gap-2">
+          <input name="emoji" value="{{ home.emoji }}" maxlength="8" class="input w-16 text-center text-xl" aria-label="Emoji" />
+          <input name="title" value="{{ home.title }}" required maxlength="60" class="input flex-1" aria-label="Name" />
+        </div>
+        <textarea name="blurb" maxlength="500" rows="3" class="textarea w-full" placeholder="What lives here?">{{ home.blurb }}</textarea>
+        <label class="block text-sm">URL name
+          <div class="join w-full mt-1"><span class="join-item btn btn-sm btn-disabled normal-case truncate max-w-56">/user/{{ home.owner_acct }}/home/</span>
+          <input name="slug" value="{{ home.slug }}" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="40" class="input input-sm join-item flex-1" /></div></label>
+        <div class="grid grid-cols-4 gap-2">
+          {% for key, (label, desc) in themes.items() %}
+          <label class="cursor-pointer text-center text-xs" title="{{ desc }}">
+            <input type="radio" name="theme" value="{{ key }}" class="peer sr-only" {{ 'checked' if key == home.theme }} />
+            <span class="house home-theme-{{ key }} swatch h-10 rounded-lg peer-checked:ring-4 peer-checked:ring-primary"></span>
+            <span class="block mt-1 peer-checked:font-bold peer-checked:text-primary">{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        <label class="flex items-start gap-3 p-3 rounded-xl bg-base-200">
+          <input type="checkbox" name="is_public" class="toggle toggle-success mt-0.5" {{ 'checked' if home.is_public }} />
+          <span class="text-sm"><strong>Public</strong>: anyone with the link can see this home and download its last built sheet, including your own private stickers in it.</span>
+        </label>
+        <div class="flex gap-2 justify-end">
+          <button type="button" class="btn" data-close>Cancel</button>
+          <button class="btn btn-primary">Save</button>
+        </div>
+      </form>
+      <form method="post" action="/homes/{{ home.id }}/delete" class="mt-6 pt-4 border-t border-base-300" data-confirm="Delete this home? Its stickers stay in your library.">
+        {{ csrf_input | safe }}<button class="btn btn-sm btn-error btn-outline">Delete home</button>
+      </form>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+  </dialog>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/home-edit.js?v={{ version }}"></script>{% endblock %}

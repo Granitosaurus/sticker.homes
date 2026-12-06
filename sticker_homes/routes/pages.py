@@ -1,0 +1,440 @@
+"""HTML pages: landing, library + uploads, homes, public home pages, claims."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from litestar import Request, Router, get, post
+from litestar.datastructures import UploadFile
+from litestar.di import NamedDependency
+from litestar.enums import RequestEncodingType
+from litestar.exceptions import NotFoundException
+from litestar.params import Body, FromPath, FromQuery
+from litestar.response import Redirect, Template
+
+from .. import db, services, storage
+from ..config import settings
+from ..web import client_ip, flash, render, require_login, write_rate_limit
+
+Form = Annotated[dict[str, str], Body(media_type=RequestEncodingType.URL_ENCODED)]
+Multipart = Annotated[dict[str, Any], Body(media_type=RequestEncodingType.MULTI_PART)]
+MAX_FILES = 20
+
+
+@get("/", sync_to_thread=True)
+def index(request: Request, user: NamedDependency[dict | None]) -> Template:
+    with db.connect() as conn:
+        homes = services.public_homes(conn, 12)
+        covers = services.cover_items(conn, [h["id"] for h in homes])
+        stickers = services.library(conn, None, "public", limit=24)
+    return render(
+        request,
+        "index.html.jinja",
+        user=user,
+        homes=homes,
+        covers=covers,
+        stickers=stickers,
+    )
+
+
+@get("/about", sync_to_thread=True)
+def about(request: Request, user: NamedDependency[dict | None]) -> Template:
+    return render(request, "about.html.jinja", user=user)
+
+
+# --------------------------------------------------------------------- open houses
+
+HOUSES_PER_PAGE = 24
+
+
+@get("/houses", sync_to_thread=True)
+def open_houses(
+    request: Request,
+    user: NamedDependency[dict | None],
+    sort: FromQuery[str] = "new",
+    page: FromQuery[int] = 1,
+) -> Template:
+    sort = sort if sort in services.OPEN_SORTS else "new"
+    page = min(max(page, 1), 500)
+    with db.connect() as conn:
+        rows = services.open_houses(conn, sort, HOUSES_PER_PAGE + 1, (page - 1) * HOUSES_PER_PAGE)
+        homes = rows[:HOUSES_PER_PAGE]
+        covers = services.cover_items(conn, [h["id"] for h in homes])
+        liked = services.liked_home_ids(conn, user, [h["id"] for h in homes])
+    return render(
+        request,
+        "houses.html.jinja",
+        user=user,
+        homes=homes,
+        covers=covers,
+        liked=liked,
+        sort=sort,
+        sorts=services.OPEN_SORTS,
+        page=page,
+        more=len(rows) > HOUSES_PER_PAGE,
+    )
+
+
+# ----------------------------------------------------------------------- library
+
+
+@get("/library", sync_to_thread=True)
+def library_page(
+    request: Request,
+    user: NamedDependency[dict | None],
+    tab: FromQuery[str] = "public",
+    q: FromQuery[str] = "",
+    sort: FromQuery[str] = "",
+) -> Template:
+    scope = "mine" if tab == "mine" and user else "public"
+    with db.connect() as conn:
+        stickers = services.library(conn, user, scope, q, sort=sort)
+        use = services.usage(conn, user["id"]) if user else None
+        liked = services.liked_sticker_ids(conn, user, [s["id"] for s in stickers])
+    return render(
+        request,
+        "library.html.jinja",
+        liked=liked,
+        user=user,
+        stickers=stickers,
+        scope=scope,
+        q=q,
+        usage=use,
+        max_upload_mb=settings.max_upload_mb,
+        max_files=MAX_FILES,
+        licenses=services.LICENSES,
+        sorts=services.SORTS,
+        sort=sort if sort in services.SORTS else "",
+    )
+
+
+def _files_from(data: dict[str, Any]) -> list[UploadFile]:
+    raw = data.get("files")
+    files = raw if isinstance(raw, list) else [raw] if raw is not None else []
+    return [f for f in files if isinstance(f, UploadFile) and f.filename]
+
+
+def read_upload(f: UploadFile) -> bytes:
+    """Read at most the size limit (+1 byte, to notice an oversize file)."""
+    f.file.seek(0)
+    return f.file.read(storage.max_bytes() + 1)
+
+
+def ingest_all(user: dict, files: list[UploadFile], url: str) -> tuple[list[dict], list[str]]:
+    """Shared by the library form and the editor's upload button."""
+    added: list[dict] = []
+    errors: list[str] = []
+    if len(files) > MAX_FILES:
+        return [], [f"At most {MAX_FILES} files at once."]
+    for f in files:
+        try:
+            data = read_upload(f)
+            with db.connect() as conn:
+                s, _ = services.ingest(conn, user, data, f.filename or "sticker")
+            added.append(s)
+        except storage.UploadError as exc:
+            errors.append(f"{(f.filename or 'file')[:60]}: {exc}")
+    if url.strip():
+        try:
+            data, final = storage.fetch_url(url)
+            with db.connect() as conn:
+                s, _ = services.ingest(conn, user, data, final, source_url=final)
+            added.append(s)
+        except storage.UploadError as exc:
+            errors.append(f"{url.strip()[:80]}: {exc}")
+    return added, errors
+
+
+@post(
+    "/library/upload",
+    sync_to_thread=True,
+    guards=[require_login],
+    middleware=write_rate_limit,
+)
+def upload(request: Request, user: NamedDependency[dict | None], data: Multipart) -> Redirect:
+    url = data.get("url") if isinstance(data.get("url"), str) else ""
+    added, errors = ingest_all(user, _files_from(data), url)
+    if added:
+        flash(request, f"Added {len(added)} sticker{'s' * (len(added) != 1)}.", "success")
+    for e in errors[:6]:
+        flash(request, e, "error")
+    if not added and not errors:
+        flash(request, "Pick a file or paste an image URL.", "warning")
+    return Redirect("/library?tab=mine")
+
+
+def _sticker_action(request: Request, user: dict, sticker_id: int, fn, ok: str) -> Redirect:
+    try:
+        with db.connect() as conn:
+            fn(conn, user, sticker_id)
+        flash(request, ok, "success")
+    except services.InputError as exc:
+        flash(request, str(exc), "error")
+    return Redirect("/library?tab=mine")
+
+
+@post("/stickers/{sticker_id:int}/edit", sync_to_thread=True, guards=[require_login])
+def sticker_edit(
+    request: Request, user: NamedDependency[dict | None], sticker_id: FromPath[int], data: Form
+) -> Redirect:
+    return _sticker_action(
+        request,
+        user,
+        sticker_id,
+        lambda c, u, i: services.update_sticker(
+            c, u, i, data.get("name"), data.get("tags"), data.get("credit"), data.get("license")
+        ),
+        "Saved.",
+    )
+
+
+@post("/stickers/{sticker_id:int}/submit", sync_to_thread=True, guards=[require_login])
+def sticker_submit(
+    request: Request, user: NamedDependency[dict | None], sticker_id: FromPath[int]
+) -> Redirect:
+    return _sticker_action(
+        request,
+        user,
+        sticker_id,
+        services.submit_sticker,
+        "Submitted to the public library. An admin will take a look.",
+    )
+
+
+@post("/stickers/{sticker_id:int}/withdraw", sync_to_thread=True, guards=[require_login])
+def sticker_withdraw(
+    request: Request, user: NamedDependency[dict | None], sticker_id: FromPath[int]
+) -> Redirect:
+    return _sticker_action(
+        request, user, sticker_id, services.withdraw_sticker, "It's private again."
+    )
+
+
+@post("/stickers/{sticker_id:int}/delete", sync_to_thread=True, guards=[require_login])
+def sticker_delete(
+    request: Request, user: NamedDependency[dict | None], sticker_id: FromPath[int]
+) -> Redirect:
+    return _sticker_action(request, user, sticker_id, services.delete_sticker, "Deleted.")
+
+
+# ------------------------------------------------------------------------- homes
+
+
+@get("/homes", sync_to_thread=True, guards=[require_login])
+def my_homes(request: Request, user: NamedDependency[dict | None]) -> Template:
+    with db.connect() as conn:
+        homes = services.user_homes(conn, user["id"])
+        covers = services.cover_items(conn, [h["id"] for h in homes])
+    return render(request, "homes.html.jinja", user=user, homes=homes, covers=covers)
+
+
+@post("/homes", sync_to_thread=True, guards=[require_login])
+def create_home(request: Request, user: NamedDependency[dict | None], data: Form) -> Redirect:
+    try:
+        with db.connect() as conn:
+            home = services.create_home(
+                conn,
+                user,
+                data.get("title", ""),
+                data.get("blurb", ""),
+                data.get("theme", "meadow"),
+                data.get("emoji", ""),
+            )
+    except services.InputError as exc:
+        flash(request, str(exc), "error")
+        return Redirect("/homes")
+    return Redirect(services.home_url(home) + "/edit")
+
+
+@post("/homes/{home_id:int}/settings", sync_to_thread=True, guards=[require_login])
+def home_settings(
+    request: Request, user: NamedDependency[dict | None], home_id: FromPath[int], data: Form
+) -> Redirect:
+    try:
+        with db.connect() as conn:
+            home = services.update_home(
+                conn,
+                user,
+                home_id,
+                title=data.get("title"),
+                blurb=data.get("blurb"),
+                theme=data.get("theme"),
+                emoji=data.get("emoji"),
+                is_public=data.get("is_public") == "on",
+                slug=data.get("slug"),
+            )
+        flash(request, "Home updated.", "success")
+        return Redirect(services.home_url(home) + "/edit")
+    except services.InputError as exc:
+        flash(request, str(exc), "error")
+        with db.connect() as conn:
+            home = services.get_home(conn, home_id)
+        return Redirect(services.home_url(home) + "/edit" if home else "/homes")
+
+
+@post("/homes/{home_id:int}/delete", sync_to_thread=True, guards=[require_login])
+def home_delete(
+    request: Request, user: NamedDependency[dict | None], home_id: FromPath[int]
+) -> Redirect:
+    try:
+        with db.connect() as conn:
+            services.delete_home(conn, user, home_id)
+        flash(request, "Home deleted.", "success")
+    except services.InputError as exc:
+        flash(request, str(exc), "error")
+    return Redirect("/homes")
+
+
+@post("/homes/{home_id:int}/clone", sync_to_thread=True, guards=[require_login])
+def home_clone(
+    request: Request, user: NamedDependency[dict | None], home_id: FromPath[int]
+) -> Redirect:
+    try:
+        with db.connect() as conn:
+            home, skipped = services.clone_home(conn, user, home_id)
+    except services.InputError as exc:
+        flash(request, str(exc), "error")
+        return Redirect("/")
+    msg = "Copied into your homes."
+    if skipped:
+        msg += f" {skipped} private sticker{'s were' if skipped > 1 else ' was'} left out."
+    flash(request, msg, "success")
+    return Redirect(services.home_url(home) + "/edit")
+
+
+@get("/user/{acct:str}", sync_to_thread=True)
+def profile(request: Request, user: NamedDependency[dict | None], acct: FromPath[str]) -> Template:
+    with db.connect() as conn:
+        owner = services.get_user_by_acct(conn, acct)
+        if not owner or owner["banned"]:
+            raise NotFoundException()
+        homes = services.user_homes(conn, owner["id"], public_only=True)
+        covers = services.cover_items(conn, [h["id"] for h in homes])
+    return render(request, "profile.html.jinja", user=user, owner=owner, homes=homes, covers=covers)
+
+
+@get("/user/{acct:str}/home/{slug:str}", sync_to_thread=True)
+def home_page(
+    request: Request, user: NamedDependency[dict | None], acct: FromPath[str], slug: FromPath[str]
+) -> Template:
+    with db.connect() as conn:
+        home = services.get_home_by_path(conn, acct, slug)
+        if not services.can_view_home(home, user):
+            raise NotFoundException()
+        stickers = [
+            s
+            for s in services.home_stickers(conn, home["id"])
+            if not s["hidden"] and not s["owner_banned"]
+        ]
+        is_owner = bool(user) and user["id"] == home["owner_id"]
+        cards = [services.sheet_card(conn, sh) for sh in services.home_sheets(conn, home["id"])]
+        liked = bool(services.liked_home_ids(conn, user, [home["id"]]))
+        if not is_owner:  # visitors only see sheets that have a PDF
+            cards = [c for c in cards if c["export"]]
+    return render(
+        request,
+        "home.html.jinja",
+        user=user,
+        home=home,
+        stickers=stickers,
+        cards=cards,
+        liked=liked,
+        is_owner=is_owner,
+        share_url=settings.url(services.home_url(home)),
+    )
+
+
+@get("/user/{acct:str}/home/{slug:str}/edit", sync_to_thread=True, guards=[require_login])
+def home_edit(
+    request: Request, user: NamedDependency[dict | None], acct: FromPath[str], slug: FromPath[str]
+) -> Template:
+    with db.connect() as conn:
+        home = services.get_home_by_path(conn, acct, slug)
+        if not home or home["owner_id"] != user["id"]:
+            raise NotFoundException()
+    return render(
+        request, "home_edit.html.jinja", user=user, home=home, max_upload_mb=settings.max_upload_mb
+    )
+
+
+@get(
+    "/user/{acct:str}/home/{slug:str}/sheet/{sheet_id:int}/edit",
+    sync_to_thread=True,
+    guards=[require_login],
+)
+def sheet_edit(
+    request: Request,
+    user: NamedDependency[dict | None],
+    acct: FromPath[str],
+    slug: FromPath[str],
+    sheet_id: FromPath[int],
+) -> Template:
+    with db.connect() as conn:
+        home = services.get_home_by_path(conn, acct, slug)
+        if not home or home["owner_id"] != user["id"]:
+            raise NotFoundException()
+        sheet = services.get_sheet_in_home(conn, home["id"], sheet_id)
+        if not sheet:
+            raise NotFoundException()
+    return render(request, "sheet_edit.html.jinja", user=user, home=home, sheet=sheet)
+
+
+# ------------------------------------------------------------------------ claims
+
+
+@get("/claims", sync_to_thread=True)
+def claims_form(
+    request: Request, user: NamedDependency[dict | None], target: FromQuery[str] = ""
+) -> Template:
+    return render(
+        request,
+        "claims.html.jinja",
+        user=user,
+        form={"target_url": target[:500]},
+        contact_email=settings.contact_email,
+    )
+
+
+@post("/claims", sync_to_thread=True, middleware=write_rate_limit)
+def claims_submit(request: Request, user: NamedDependency[dict | None], data: Form) -> Template:
+    try:
+        with db.connect() as conn:
+            claim = services.submit_claim(conn, data, client_ip(request), user)
+    except services.InputError as exc:
+        return render(
+            request,
+            "claims.html.jinja",
+            status_code=400,
+            user=user,
+            form=data,
+            error=str(exc),
+            contact_email=settings.contact_email,
+        )
+    return render(request, "claims_thanks.html.jinja", user=user, claim=claim)
+
+
+router = Router(
+    path="/",
+    route_handlers=[
+        index,
+        about,
+        open_houses,
+        library_page,
+        upload,
+        sticker_edit,
+        sticker_submit,
+        sticker_withdraw,
+        sticker_delete,
+        my_homes,
+        create_home,
+        home_settings,
+        home_delete,
+        home_clone,
+        profile,
+        home_page,
+        home_edit,
+        sheet_edit,
+        claims_form,
+        claims_submit,
+    ],
+)

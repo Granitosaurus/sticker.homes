@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+cloudflared.env
+data/
+assets/vendor/
+sticker_homes/static/app.css
+.pytest_cache/
+.ruff_cache/
+result
+.direnv

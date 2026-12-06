@@ -1,0 +1,50 @@
+[project]
+name = "sticker-homes"
+version = "0.1.0"
+description = "Build printable, cuttable sticker sheets ('homes') from a personal + public PNG library."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "litestar[jinja,cryptography]>=2.24,<3",
+    "uvicorn>=0.52,<1",
+    "httpx>=0.28,<1",
+    "cyclopts>=4.0,<5",
+    "python-dotenv>=1.0,<2",
+    "python-multipart>=0.0.20",
+    "pillow>=11",
+    "numpy>=2",
+    "scipy>=1.14",
+    "img2pdf>=0.6",
+]
+
+[project.scripts]
+homes = "sticker_homes.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "invoke>=2.2",
+]
+
+[tool.uv]
+# Only resolve releases at least a week old (same policy as giveaway.quest).
+exclude-newer = "7 days"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["sticker_homes"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# The layout pipeline is ported numeric code with short math names.
+per-file-ignores = { "sticker_homes/pipeline.py" = ["E741", "E702", "E501", "B007", "E402", "B905"] }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

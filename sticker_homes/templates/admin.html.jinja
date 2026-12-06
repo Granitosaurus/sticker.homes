@@ -1,0 +1,75 @@
+{% extends "base.html.jinja" %}
+{% block title %}Admin · {{ site_name }}{% endblock %}
+{% block content %}
+<h1 class="font-display text-4xl mb-4">Admin</h1>
+<div class="stats stats-vertical sm:stats-horizontal panel w-full mb-8">
+  {% for k, label in [('users','Users'),('stickers','Stickers'),('public','Public'),('pending','Pending'),('homes','Homes'),('open_claims','Open claims'),('images_mb','Images MB'),('queued_exports','Building')] %}
+  <div class="stat py-3"><div class="stat-title">{{ label }}</div><div class="stat-value text-2xl">{{ stats[k] }}</div></div>
+  {% endfor %}
+</div>
+
+<section class="mb-10">
+  <h2 class="font-display text-2xl mb-3">Library review queue</h2>
+  {% if queue %}
+  <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+    {% for s in queue %}
+    <div class="panel p-4 space-y-2">
+      <a href="/img/{{ s.image_sha }}.png" target="_blank" rel="noopener" class="checker rounded-xl block relative h-44">
+        <img class="die-cut absolute inset-3 w-[calc(100%-1.5rem)] h-[calc(100%-1.5rem)] object-contain" src="/img/{{ s.image_sha }}.webp" alt="" /></a>
+      <div class="font-semibold truncate">{{ s.name }}</div>
+      <div class="text-xs text-base-content/70">by @{{ s.owner_acct }} · {{ s.width }}×{{ s.height }} px · submitted {{ s.submitted_at | human }}</div>
+      <div class="text-xs"><strong>Credit:</strong> {{ s.credit }} · <strong>Licence:</strong> {{ licenses[s.license][0] if s.license in licenses else s.license }}</div>
+      {% if s.tags %}<div class="text-xs"><strong>Tags:</strong> {{ s.tags }}</div>{% endif %}
+      {% if s.source_url %}<div class="text-xs truncate"><strong>From:</strong> <a class="link" href="{{ s.source_url }}" rel="noopener noreferrer nofollow">{{ s.source_url }}</a></div>{% endif %}
+      <form method="post" action="/admin/stickers/{{ s.id }}/review" class="space-y-2">
+        {{ csrf_input | safe }}
+        <input name="note" maxlength="300" class="input input-sm w-full" placeholder="Note to the uploader (shown if rejected)" />
+        <div class="flex gap-2">
+          <button name="decision" value="approve" class="btn btn-sm btn-success flex-1">Approve</button>
+          <button name="decision" value="reject" class="btn btn-sm btn-error btn-outline flex-1">Reject</button>
+        </div>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="text-base-content/70">Nothing waiting. ✨</p>{% endif %}
+</section>
+
+<section id="claims">
+  <div class="flex items-center gap-3 mb-3">
+    <h2 class="font-display text-2xl">Claims</h2>
+    <div class="join">
+      {% for f in ['open', 'resolved', 'dismissed', 'all'] %}
+      <a class="join-item btn btn-xs {{ 'btn-active' if claims_filter == f }}" href="/admin?claims={{ f }}#claims">{{ f }}</a>
+      {% endfor %}
+    </div>
+  </div>
+  {% for c in claims %}
+  <details class="panel p-4 mb-3" {{ 'open' if c.status == 'open' and loop.index <= 3 }}>
+    <summary class="cursor-pointer flex flex-wrap gap-2 items-center">
+      <span class="badge {{ 'badge-warning' if c.status == 'open' else 'badge-ghost' }}">{{ c.status }}</span>
+      <span class="badge badge-outline">{{ claim_kinds[c.kind] }}</span>
+      <span class="font-semibold">#{{ c.id }} {{ c.name }}</span>
+      <span class="text-xs text-base-content/60">{{ c.created_at | human }}</span>
+    </summary>
+    <dl class="grid sm:grid-cols-[10rem_1fr] gap-x-4 gap-y-1 text-sm mt-3">
+      <dt class="font-semibold">Email</dt><dd><a class="link" href="mailto:{{ c.email }}">{{ c.email }}</a></dd>
+      {% if c.organization %}<dt class="font-semibold">On behalf of</dt><dd>{{ c.organization }}</dd>{% endif %}
+      <dt class="font-semibold">Page</dt><dd class="break-all">{% if c.target_url.startswith(base_url) %}<a class="link" href="{{ c.target_url }}">{{ c.target_url }}</a>{% else %}{{ c.target_url }}{% endif %}</dd>
+      {% if c.original_url %}<dt class="font-semibold">Original</dt><dd class="break-all">{{ c.original_url }}</dd>{% endif %}
+      <dt class="font-semibold">Good-faith statement</dt><dd>{{ 'yes' if c.good_faith else 'no' }}</dd>
+      <dt class="font-semibold">Details</dt><dd class="whitespace-pre-line">{{ c.description }}</dd>
+      {% if c.admin_note %}<dt class="font-semibold">Admin note</dt><dd>{{ c.admin_note }}</dd>{% endif %}
+    </dl>
+    <form method="post" action="/admin/claims/{{ c.id }}" class="flex flex-wrap gap-2 mt-3">
+      {{ csrf_input | safe }}
+      <input name="note" value="{{ c.admin_note }}" maxlength="1000" class="input input-sm flex-1 min-w-48" placeholder="What was done" />
+      <button name="status" value="resolved" class="btn btn-sm btn-success">Resolved</button>
+      <button name="status" value="dismissed" class="btn btn-sm">Dismiss</button>
+      {% if c.status != 'open' %}<button name="status" value="open" class="btn btn-sm btn-ghost">Reopen</button>{% endif %}
+    </form>
+    <p class="text-xs text-base-content/60 mt-2">To take content down: use “Hide (admin)” on the home page, or <code>homes library hide &lt;sticker id&gt;</code> / <code>homes home hide &lt;id&gt;</code>.</p>
+  </details>
+  {% else %}<p class="text-base-content/70">No {{ claims_filter if claims_filter != 'all' else '' }} claims.</p>{% endfor %}
+</section>
+{% endblock %}

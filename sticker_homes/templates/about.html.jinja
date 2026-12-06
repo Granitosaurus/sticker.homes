@@ -1,0 +1,40 @@
+{% extends "base.html.jinja" %}
+{% block title %}How it works · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="max-w-3xl mx-auto space-y-8">
+  <section>
+    <h1 class="font-display text-4xl">How it works</h1>
+    <p class="mt-3 text-base-content/80">{{ site_name }} turns PNG art into A4 sheets for a home printer and a scan-to-cut machine (Brother ScanNCut and friends).</p>
+    <ol class="list-decimal pl-6 mt-3 space-y-2">
+      <li>Each sticker is trimmed to its visible pixels and scaled to the size you pick (its longest side, in mm).</li>
+      <li>Your filters are applied: the browser preview and the print use the same colour maths.</li>
+      <li>It gets <strong>one</strong> black cut line around the whole sticker, bridging separate pieces so the cutter sees a single shape.</li>
+      <li>Stickers are nested by their real outline, at any rotation, under ten layout strategies. The layout that fits the most wins.</li>
+      <li>You get a lossless A4 PDF, plus one PNG per page.</li>
+    </ol>
+    <p class="mt-3 text-sm text-base-content/70">There's no AI upscaling here. If a source image is too small for the size you choose, the editor warns that it will print soft.</p>
+  </section>
+  <section id="print" class="panel p-5">
+    <h2 class="font-display text-2xl">Printing &amp; cutting</h2>
+    <ul class="list-disc pl-6 mt-2 space-y-1.5">
+      <li>Print at <strong>100% / actual size</strong>, never “fit to page”.</li>
+      <li>ScanNCut: Direct Cut, check every sticker shows one outline, set <strong>Outline Distance −0.5 mm</strong> so the blade runs inside the black line, and Half Cut on sticker paper.</li>
+      <li>Fresh, dark black ink helps the scanner find the lines.</li>
+    </ul>
+  </section>
+  <section id="rules">
+    <h2 class="font-display text-2xl">Content rules</h2>
+    <ul class="list-disc pl-6 mt-2 space-y-1.5">
+      <li>Upload only art you made, or art you have the right to use. Fan art of characters you don't own can stay in your private stash for personal printing. It isn't accepted into the public library.</li>
+      <li>Every public-library submission is checked by an admin before it appears. Licences that require attribution (CC BY…) also need a credit.</li>
+      <li>Public homes show everything in them, including the owner's private stickers. Making a home public means you're publishing those images.</li>
+      <li>No hateful, sexual, violent or illegal content, and nothing that targets a real person.</li>
+      <li>Rights holders: use the <a class="link" href="/claims">claims form</a>. We take content down while we look into it.</li>
+    </ul>
+  </section>
+  <section>
+    <h2 class="font-display text-2xl">Your data</h2>
+    <p class="mt-2 text-base-content/80">Login is via Mastodon with read-only profile access. The token is revoked right after login and never stored. Uploads are re-encoded, and their metadata (EXIF, GPS) is dropped. Deleting a sticker deletes its image unless someone else uploaded the same file.</p>
+  </section>
+</div>
+{% endblock %}

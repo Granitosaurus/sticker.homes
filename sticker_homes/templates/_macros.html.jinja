@@ -1,0 +1,55 @@
+{% macro house(home, covers, big=false, link=true) -%}
+{% set tag = 'a' if link else 'div' %}
+<{{ tag }} {% if link %}href="{{ home_url(home) }}"{% endif %} class="house home-theme-{{ home.theme }} {{ 'big' if big }} {{ 'peel' if link }}">
+  <div class="roof"><span class="chimney"></span></div>
+  <div class="walls">
+    <div class="collage tilt">
+      {% for c in covers.get(home.id, []) %}<img class="die-cut" src="/img/{{ c.image_sha }}.webp" alt="{{ c.name }}" loading="lazy" />
+      {% else %}<span class="opacity-60 text-sm py-6">empty for now</span>{% endfor %}
+    </div>
+    <div class="plate">{% if home.emoji %}{{ home.emoji }} {% endif %}{{ home.title }}</div>
+  </div>
+</{{ tag }}>
+{%- endmacro %}
+
+{% macro sticker_tile(s, extra='') -%}
+<div class="sticker-tile {{ extra }}">
+  <div class="art checker rounded-xl"><img class="die-cut" src="/img/{{ s.image_sha }}.webp" alt="{{ s.name }}" loading="lazy" /></div>
+  <div class="mt-1.5 text-xs font-semibold truncate" title="{{ s.name }}">{{ s.name }}</div>
+  {{ caller() if caller }}
+</div>
+{%- endmacro %}
+
+{% macro status_badge(s) -%}
+{% if s.hidden %}<span class="badge badge-error badge-sm">taken down</span>
+{% elif s.status == 'public' %}<span class="badge badge-success badge-sm">public</span>
+{% elif s.status == 'pending' %}<span class="badge badge-warning badge-sm">in review</span>
+{% elif s.status == 'rejected' %}<span class="badge badge-ghost badge-sm" title="{{ s.review_note }}">not accepted</span>
+{% else %}<span class="badge badge-ghost badge-sm">private</span>{% endif %}
+{%- endmacro %}
+
+{# A like toggle for a public home. Anonymous visitors get a link to log in; owners just see the count. #}
+{% macro like_button(home, liked, user) -%}
+{% if user and user.id != home.owner_id %}
+<button type="button" class="btn btn-xs btn-pop bg-base-100 text-base-content gap-1" data-like="/api/homes/{{ home.id }}/like" aria-pressed="{{ 'true' if liked else 'false' }}" title="{{ 'Remove your like' if liked else 'Like this home' }}">
+  <span data-like-heart aria-hidden="true">{{ '♥' if liked else '♡' }}</span><span data-like-count>{{ home.like_count }}</span>
+</button>
+{% elif not user %}
+<a class="btn btn-xs btn-pop bg-base-100 text-base-content gap-1" href="/auth/login?next={{ path }}" title="Log in to like"><span aria-hidden="true">♡</span>{{ home.like_count }}</a>
+{% else %}
+<span class="badge badge-ghost gap-1" title="Likes"><span aria-hidden="true">♥</span>{{ home.like_count }}</span>
+{% endif %}
+{%- endmacro %}
+
+{# Like toggle for a public library sticker; same rules as like_button. #}
+{% macro sticker_like_button(s, liked, user) -%}
+{% if user and user.id != s.owner_id %}
+<button type="button" class="btn btn-xs btn-ghost px-1 gap-1 h-5 min-h-0" data-like="/api/stickers/{{ s.id }}/like" aria-pressed="{{ 'true' if liked else 'false' }}" title="{{ 'Remove your like' if liked else 'Like this sticker' }}">
+  <span data-like-heart aria-hidden="true">{{ '♥' if liked else '♡' }}</span><span data-like-count>{{ s.like_count }}</span>
+</button>
+{% elif not user %}
+<a class="btn btn-xs btn-ghost px-1 gap-1 h-5 min-h-0" href="/auth/login?next={{ path }}" title="Log in to like"><span aria-hidden="true">♡</span>{{ s.like_count }}</a>
+{% else %}
+<span class="text-xs text-base-content/60" title="Likes">♥ {{ s.like_count }}</span>
+{% endif %}
+{%- endmacro %}

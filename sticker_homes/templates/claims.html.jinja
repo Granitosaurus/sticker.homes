@@ -1,0 +1,40 @@
+{% extends "base.html.jinja" %}
+{% block title %}Copyright, trademark &amp; reports · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <h1 class="font-display text-4xl">Copyright, trademark &amp; reports</h1>
+  <p class="mt-3 text-base-content/80">
+    If a sticker or home here uses your work without permission, infringes your trademark, or is
+    abusive or illegal, tell us below. A person reads every report and takes the content down
+    if it breaks our <a class="link" href="/about#rules">rules</a>. You don't need an account.
+    {% if contact_email %}You can also email <a class="link" href="mailto:{{ contact_email }}">{{ contact_email }}</a>.{% endif %}
+  </p>
+  {% if error %}<div role="alert" class="alert alert-error mt-5 border-2 border-base-content">{{ error }}</div>{% endif %}
+  <form method="post" action="/claims" class="panel p-5 mt-5 space-y-4">
+    {{ csrf_input | safe }}
+    <fieldset>
+      <legend class="font-semibold mb-2">What kind of claim?</legend>
+      <div class="grid sm:grid-cols-2 gap-2">
+        {% for key, label in claim_kinds.items() %}
+        <label class="flex items-center gap-2 p-2 rounded-xl border-2 border-base-300 has-checked:border-primary cursor-pointer">
+          <input type="radio" name="kind" value="{{ key }}" class="radio radio-sm radio-primary" {{ 'checked' if form.kind == key }} required /> {{ label }}</label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <div class="grid sm:grid-cols-2 gap-3">
+      <label class="block text-sm">Your name<input name="name" value="{{ form.name }}" required maxlength="120" class="input w-full mt-1" /></label>
+      <label class="block text-sm">Email (for our reply)<input type="email" name="email" value="{{ form.email }}" required maxlength="254" class="input w-full mt-1" /></label>
+    </div>
+    <label class="block text-sm">Company or rights holder you represent (optional)<input name="organization" value="{{ form.organization }}" maxlength="160" class="input w-full mt-1" /></label>
+    <label class="block text-sm">The page or sticker on {{ site_name }}<input name="target_url" value="{{ form.target_url }}" required maxlength="500" placeholder="{{ base_url }}/user/…/home/…" class="input w-full mt-1" /></label>
+    <label class="block text-sm">Where your original work is (optional)<input name="original_url" value="{{ form.original_url }}" maxlength="500" placeholder="https://…" class="input w-full mt-1" /></label>
+    <label class="block text-sm">What's wrong?<textarea name="description" required minlength="20" maxlength="4000" rows="5" class="textarea w-full mt-1" placeholder="Which sticker(s), what you own, and what you'd like us to do.">{{ form.description }}</textarea></label>
+    <label class="flex items-start gap-3 text-sm">
+      <input type="checkbox" name="good_faith" class="checkbox checkbox-sm mt-0.5" {{ 'checked' if form.good_faith }} />
+      <span>For copyright and trademark claims: I believe in good faith that this use isn't authorised by the rights holder or the law, and the information in this report is accurate.</span>
+    </label>
+    <button class="btn btn-primary btn-pop">Send report</button>
+    <p class="text-xs text-base-content/60">We keep your report and contact details only to handle it. We don't share your email with the uploader.</p>
+  </form>
+</div>
+{% endblock %}

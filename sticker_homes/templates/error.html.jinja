@@ -1,0 +1,9 @@
+{% extends "base.html.jinja" %}
+{% block title %}{{ code }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="max-w-md mx-auto panel p-8 text-center mt-8">
+  <div class="font-display text-7xl text-primary">{{ code }}</div>
+  <p class="mt-3">{% if code == 404 %}Nobody lives here. It may be private, or it moved out.{% else %}{{ detail }}{% endif %}</p>
+  <a href="/" class="btn btn-sm btn-pop mt-5">Back home</a>
+</div>
+{% endblock %}

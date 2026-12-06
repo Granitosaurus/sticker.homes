@@ -1,0 +1,87 @@
+{% extends "base.html.jinja" %}
+{% from "_macros.html.jinja" import like_button %}
+{% block title %}{{ home.title }} · @{{ home.owner_acct }} · {{ site_name }}{% endblock %}
+{% block description %}{{ home.blurb or (home.title ~ ': a sticker home by @' ~ home.owner_acct) }}{% endblock %}
+{% block head %}
+<meta property="og:title" content="{{ home.emoji }} {{ home.title }}" />
+<meta property="og:description" content="{{ stickers | length }} sticker designs by @{{ home.owner_acct }} on {{ site_name }}" />
+<meta property="og:url" content="{{ share_url }}" />
+{% if stickers %}<meta property="og:image" content="{{ base_url }}/img/{{ stickers[0].image_sha }}.png" />{% endif %}
+{% endblock %}
+{% block content %}
+<article class="house big home-theme-{{ home.theme }}">
+  <div class="roof"><span class="chimney"></span></div>
+  <div class="walls">
+    <header class="flex flex-wrap items-start gap-4">
+      <div class="flex-1 min-w-0">
+        <h1 class="font-display text-4xl md:text-5xl break-words">{% if home.emoji %}{{ home.emoji }} {% endif %}{{ home.title }}</h1>
+        <p class="mt-1 opacity-80">a home by <a class="underline font-semibold" href="/user/{{ home.owner_acct }}">@{{ home.owner_acct }}</a>
+          {% if not home.is_public %}<span class="badge badge-sm ml-1">private: only you can see this</span>{% endif %}
+          {% if home.hidden %}<span class="badge badge-error badge-sm ml-1">hidden by an admin</span>{% endif %}</p>
+        {% if home.blurb %}<p class="mt-3 max-w-prose whitespace-pre-line">{{ home.blurb }}</p>{% endif %}
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        {% if home.is_public and not home.hidden %}{{ like_button(home, liked, user) }}{% endif %}
+        {% if is_owner %}<a class="btn btn-primary btn-pop" href="{{ home_url(home) }}/edit">Edit home</a>{% endif %}
+        {% if user and not is_owner %}
+        <form method="post" action="/homes/{{ home.id }}/clone">{{ csrf_input | safe }}<button class="btn btn-pop bg-base-100 text-base-content">Copy to my homes</button></form>
+        {% endif %}
+      </div>
+    </header>
+
+    <div class="mt-8 grid grid-cols-3 min-[520px]:grid-cols-4 md:grid-cols-6 gap-5 tilt">
+      {% for it in stickers %}
+      <figure class="peel text-center">
+        <img class="die-cut mx-auto max-h-28 object-contain" src="/img/{{ it.image_sha }}.webp" alt="{{ it.name }}" loading="lazy" />
+        <figcaption class="text-xs mt-2 opacity-80 truncate">{{ it.name }}</figcaption>
+      </figure>
+      {% else %}
+      <p class="col-span-full opacity-70">Nothing has moved in yet.</p>
+      {% endfor %}
+    </div>
+    <div class="plate mt-8 inline-block">{{ stickers | length }} sticker design{{ 's' if stickers | length != 1 }}{% if cards %} · {{ cards | length }} sheet{{ 's' if cards | length != 1 }}{% endif %}</div>
+  </div>
+</article>
+
+{% if cards %}
+<section class="mt-10 space-y-8">
+  <h2 class="font-display text-3xl">Sheets</h2>
+  {% for c in cards %}
+  {% set sh = c.sheet %}{% set export = c.export %}
+  <div>
+    <div class="flex flex-wrap items-center gap-3 mb-3">
+      <h3 class="font-display text-2xl">{{ sh.title }}</h3>
+      <span class="text-sm text-base-content/60">{{ sh.copies }} sticker{{ 's' if sh.copies != 1 }}{% if export %} · {{ export.pages }} page{{ 's' if export.pages != 1 }}{% endif %}</span>
+      {% if is_owner and c.stale %}<span class="badge badge-warning badge-sm">edited since this PDF was built</span>{% endif %}
+      <span class="ml-auto flex gap-2">
+        {% if is_owner %}<a class="btn btn-sm btn-pop bg-base-100" href="{{ home_url(home) }}/sheet/{{ sh.id }}/edit">Edit sheet</a>{% endif %}
+        {% if export %}<a class="btn btn-sm btn-secondary btn-pop" href="/exports/{{ export.id }}/sheet.pdf" download>Download PDF</a>{% endif %}
+      </span>
+    </div>
+    {% if export %}
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+      {% for i in range(1, export.pages + 1) %}
+      <a href="/exports/{{ export.id }}/p{{ i }}.png" target="_blank" rel="noopener"><img class="sheet-page" src="/exports/{{ export.id }}/p{{ i }}.jpg" alt="{{ sh.title }}, page {{ i }}" loading="lazy" /></a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-sm text-base-content/60">Not built yet. Open it to lay it out and build the PDF.</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <p class="text-sm text-base-content/70">Print at 100% / actual size on A4, then Direct Cut with Outline Distance −0.5 mm. <a class="link" href="/about#print">Printing tips</a></p>
+</section>
+{% elif is_owner %}
+<section class="mt-10 panel p-5 text-sm">No sheets yet. <a class="link" href="{{ home_url(home) }}/edit">Build one</a> to get a printable PDF.</section>
+{% endif %}
+
+<section class="mt-10 flex flex-wrap items-center gap-3 text-sm">
+  <span class="text-base-content/70">Share:</span>
+  <input class="input input-sm w-80 max-w-full font-mono" readonly value="{{ share_url }}" data-select-on-focus />
+  <a class="link link-hover text-base-content/60 ml-auto" href="/claims?target={{ share_url | urlencode }}">Report this home</a>
+  {% if is_admin %}
+  <form method="post" action="/admin/homes/{{ home.id }}/{{ 'unhide' if home.hidden else 'hide' }}">{{ csrf_input | safe }}
+    <button class="btn btn-xs btn-error btn-outline">{{ 'Unhide' if home.hidden else 'Hide' }} (admin)</button></form>
+  {% endif %}
+</section>
+{% endblock %}

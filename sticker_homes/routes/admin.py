@@ -1,0 +1,106 @@
+"""Admin area: public-library review queue, claims inbox, takedowns.
+
+Guarded by `require_admin` (a 404 for everyone else). Admins are set in the
+database with `homes admin grant user@instance`.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from litestar import Request, Router, get, post
+from litestar.di import NamedDependency
+from litestar.enums import RequestEncodingType
+from litestar.params import Body, FromPath, FromQuery
+from litestar.response import Redirect, Template
+
+from .. import db, services
+from ..web import flash, render, require_admin
+
+Form = Annotated[dict[str, str], Body(media_type=RequestEncodingType.URL_ENCODED)]
+
+
+@get("/", sync_to_thread=True)
+def dashboard(
+    request: Request, user: NamedDependency[dict | None], claims: FromQuery[str] = "open"
+) -> Template:
+    with db.connect() as conn:
+        queue = services.review_queue(conn)
+        claim_rows = services.list_claims(conn, None if claims == "all" else claims)
+        stats = services.stats(conn)
+    return render(
+        request,
+        "admin.html.jinja",
+        user=user,
+        queue=queue,
+        claims=claim_rows,
+        claims_filter=claims,
+        stats=stats,
+        licenses=services.LICENSES,
+    )
+
+
+@post("/stickers/{sticker_id:int}/review", sync_to_thread=True)
+def review(
+    request: Request, user: NamedDependency[dict | None], sticker_id: FromPath[int], data: Form
+) -> Redirect:
+    approve = data.get("decision") == "approve"
+    with db.connect() as conn:
+        services.review(conn, user, sticker_id, approve, data.get("note", ""))
+    flash(request, f"Sticker #{sticker_id} {'approved' if approve else 'rejected'}.", "success")
+    return Redirect("/admin")
+
+
+@post("/stickers/{sticker_id:int}/{action:str}", sync_to_thread=True)
+def sticker_action(
+    request: Request,
+    user: NamedDependency[dict | None],
+    sticker_id: FromPath[int],
+    action: FromPath[str],
+) -> Redirect:
+    with db.connect() as conn:
+        if action in ("hide", "unhide"):
+            services.set_sticker_hidden(conn, sticker_id, action == "hide")
+        elif action == "delete":
+            services.admin_delete_sticker(conn, sticker_id)
+        else:
+            flash(request, "Unknown action.", "error")
+            return Redirect("/admin")
+    flash(request, f"Sticker #{sticker_id}: {action} done.", "success")
+    return Redirect(request.headers.get("referer") or "/admin")
+
+
+@post("/homes/{home_id:int}/{action:str}", sync_to_thread=True)
+def home_action(
+    request: Request,
+    user: NamedDependency[dict | None],
+    home_id: FromPath[int],
+    action: FromPath[str],
+) -> Redirect:
+    if action not in ("hide", "unhide"):
+        flash(request, "Unknown action.", "error")
+        return Redirect("/admin")
+    with db.connect() as conn:
+        services.set_home_hidden(conn, home_id, action == "hide")
+    flash(request, f"Home #{home_id}: {action} done.", "success")
+    return Redirect(request.headers.get("referer") or "/admin")
+
+
+@post("/claims/{claim_id:int}", sync_to_thread=True)
+def claim_update(
+    request: Request, user: NamedDependency[dict | None], claim_id: FromPath[int], data: Form
+) -> Redirect:
+    try:
+        with db.connect() as conn:
+            services.resolve_claim(conn, claim_id, data.get("status", ""), data.get("note", ""))
+        flash(request, f"Claim #{claim_id} updated.", "success")
+    except services.InputError as exc:
+        flash(request, str(exc), "error")
+    return Redirect("/admin#claims")
+
+
+router = Router(
+    path="/admin",
+    guards=[require_admin],
+    route_handlers=[dashboard, review, sticker_action, home_action, claim_update],
+)

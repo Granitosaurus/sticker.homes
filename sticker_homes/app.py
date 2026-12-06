@@ -1,0 +1,201 @@
+"""Litestar application factory."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import anyio
+from litestar import Litestar, Request
+from litestar.config.csrf import CSRFConfig
+from litestar.di import Provide
+from litestar.exceptions import HTTPException, NotAuthorizedException
+from litestar.middleware.session.client_side import CookieBackendConfig
+from litestar.plugins.jinja import JinjaTemplateEngine
+from litestar.response import Redirect, Response
+from litestar.static_files import create_static_files_router
+from litestar.template.config import TemplateConfig
+from litestar.types import ASGIApp, Message, Receive, Scope, Send
+
+from . import db, services
+from . import render as render_mod
+from .config import settings
+from .routes import admin, api, auth, meta, pages
+from .web import current_user, render
+
+log = logging.getLogger("sticker_homes")
+HERE = Path(__file__).parent
+LOOP_INTERVAL_SECONDS = 2
+PRUNE_EVERY_SECONDS = 3600
+
+
+async def background_loop() -> None:
+    """Build queued PDF exports one at a time; prune old builds hourly."""
+    last_prune = 0.0
+    loop = asyncio.get_running_loop()
+    while True:
+        try:
+            while await render_mod.run_next_export() is not None:
+                pass
+            if loop.time() - last_prune > PRUNE_EVERY_SECONDS:
+                last_prune = loop.time()
+
+                def prune() -> int:
+                    with db.connect() as conn:
+                        return services.prune_exports(conn)
+
+                if n := await anyio.to_thread.run_sync(prune):
+                    log.info("pruned %d old exports", n)
+        except Exception:  # noqa: BLE001 - never let the loop die
+            log.exception("background loop failed")
+        await asyncio.sleep(LOOP_INTERVAL_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(app: Litestar) -> AsyncIterator[None]:
+    db.init_db()
+    with db.connect() as conn:
+        if n := services.recover_exports(conn):
+            log.info("re-queued %d interrupted exports", n)
+    task = asyncio.create_task(background_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+def http_exception_handler(request: Request, exc: HTTPException) -> Response:
+    if isinstance(exc, NotAuthorizedException):
+        return Redirect(f"/auth/login?next={request.url.path}")
+    try:
+        user = current_user(request)
+    except Exception:  # noqa: BLE001
+        user = None
+    return render(
+        request,
+        "error.html.jinja",
+        status_code=exc.status_code,
+        user=user,
+        code=exc.status_code,
+        detail=exc.detail,
+    )
+
+
+def _configure_jinja(engine: JinjaTemplateEngine) -> None:
+    env = engine.engine
+
+    def human(value: str | None) -> str:
+        parsed = db.parse_iso(value)
+        return parsed.strftime("%Y-%m-%d %H:%M UTC") if parsed else ""
+
+    def mb(value: int | None) -> str:
+        return f"{(value or 0) / 2**20:.1f} MB"
+
+    env.filters.update(human=human, mb=mb)
+    env.globals.update(home_url=services.home_url, claim_kinds=services.CLAIM_KINDS)
+
+
+session_config = CookieBackendConfig(
+    secret=settings.session_secret,
+    secure=settings.base_url.startswith("https://"),
+    max_age=60 * 60 * 24 * 30,
+)
+
+# All JS/CSS is served from /static (no inline scripts, styles or event
+# handlers in the templates), which is what lets the CSP be this strict.
+# img-src allows any https host because avatars come from users' instances;
+# blob: is for the local previews of files picked for upload.
+# form-action needs https: because browsers apply it to the redirect after
+# POST /auth/login, which goes to the user's Mastodon server.
+CONTENT_SECURITY_POLICY = "; ".join(
+    [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self' https: data: blob:",
+        "connect-src 'self'",
+        "font-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self' https:",
+        "frame-ancestors 'none'",
+    ]
+)
+
+
+def security_headers() -> dict[str, str]:
+    headers = {
+        "content-security-policy": CONTENT_SECURITY_POLICY,
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "DENY",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    }
+    if settings.base_url.startswith("https://"):
+        headers["strict-transport-security"] = "max-age=31536000; includeSubDomains"
+    return headers
+
+
+def security_headers_middleware(app: ASGIApp) -> ASGIApp:
+    """Add the security headers to *every* HTTP response.
+
+    A plain ASGI wrapper rather than Litestar's ``response_headers`` because the
+    latter is skipped for responses built by exception handlers (404/403/429
+    pages), and those must be covered too.
+    """
+    extra = [(k.encode(), v.encode()) for k, v in security_headers().items()]
+
+    async def middleware(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                present = {k.lower() for k, _ in headers}
+                headers.extend((k, v) for k, v in extra if k not in present)
+                message["headers"] = headers
+            await send(message)
+
+        await app(scope, receive, send_with_headers)
+
+    return middleware
+
+
+def create_app() -> Litestar:
+    return Litestar(
+        route_handlers=[
+            # Handlers live in Routers on purpose: registering a sync_to_thread handler directly
+            # on the app when GET and POST share a path makes Litestar 2.24 wrap it twice.
+            pages.router,
+            api.router,
+            admin.router,
+            auth.router,
+            meta.robots,
+            meta.sitemap,
+            create_static_files_router(path="/static", directories=[HERE / "static"]),
+        ],
+        template_config=TemplateConfig(
+            directory=HERE / "templates",
+            engine=JinjaTemplateEngine,
+            engine_callback=_configure_jinja,
+        ),
+        middleware=[security_headers_middleware, session_config.middleware],
+        csrf_config=CSRFConfig(
+            secret=settings.secret_key, cookie_secure=settings.base_url.startswith("https://")
+        ),
+        dependencies={"user": Provide(current_user, sync_to_thread=True)},
+        exception_handlers={HTTPException: http_exception_handler},
+        lifespan=[lifespan],
+        debug=settings.debug,
+        openapi_config=None,  # public site, no API docs
+        # Uploads: up to MAX_FILES files of max_upload_mb each, plus form fields.
+        request_max_body_size=(settings.max_upload_mb * pages.MAX_FILES + 1) * 1024 * 1024,
+    )
+
+
+app = create_app()

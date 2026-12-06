@@ -1,0 +1,36 @@
+{% extends "base.html.jinja" %}
+{% from "_macros.html.jinja" import house, like_button %}
+{% block title %}Open houses · {{ site_name }}{% endblock %}
+{% block description %}Public sticker homes, open for a visit: browse, like and copy them.{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end gap-4 mb-6">
+  <div>
+    <h1 class="font-display text-4xl">Open houses</h1>
+    <p class="text-base-content/70 mt-1">Public sticker homes. Take a look around, leave a like, or copy one into your own homes.</p>
+  </div>
+  <div role="tablist" class="tabs tabs-box border-2 border-base-content ml-auto">
+    {% for k, l in sorts.items() %}<a role="tab" href="/houses?sort={{ k }}" class="tab {{ 'tab-active' if k == sort }}">{{ l[0] }}</a>{% endfor %}
+  </div>
+</div>
+
+{% if homes %}
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">
+  {% for h in homes %}
+  <div>
+    {{ house(h, covers) }}
+    <div class="flex items-center justify-between gap-2 mt-2 text-sm">
+      <a class="link link-hover truncate text-base-content/70" href="/user/{{ h.owner_acct }}">@{{ h.owner_acct }}</a>
+      {{ like_button(h, h.id in liked, user) }}
+    </div>
+    <p class="text-xs text-base-content/60 mt-0.5">{{ h.sticker_count }} sticker{{ 's' if h.sticker_count != 1 }} · {{ h.sheet_count }} sheet{{ 's' if h.sheet_count != 1 }}</p>
+  </div>
+  {% endfor %}
+</div>
+<div class="flex justify-center gap-2 mt-8">
+  {% if page > 1 %}<a class="btn btn-sm" href="/houses?sort={{ sort }}&page={{ page - 1 }}">← Newer</a>{% endif %}
+  {% if more %}<a class="btn btn-sm" href="/houses?sort={{ sort }}&page={{ page + 1 }}">More →</a>{% endif %}
+</div>
+{% else %}
+<div class="panel p-8 text-center text-base-content/70">No open houses yet. Make one of yours public from its settings!</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,508 @@
+import json
+import re
+
+from conftest import csrf, login_as, logout, make_user, png_bytes, upload
+
+from sticker_homes import db, render, services, storage
+
+
+def test_login_revokes_token_and_creates_user(client, fake):
+    from sticker_homes import mastodon
+
+    fake.accounts["token-for-abc"] = mastodon.RemoteAccount(
+        "42", "bob", "Bob", "", "https://ex.social/@bob", None
+    )
+    token = csrf(client, "/auth/login")
+    r = client.post(
+        "/auth/login", data={"instance": "ex.social", "_csrf_token": token}, follow_redirects=False
+    )
+    assert r.status_code in (302, 303)
+    state = client.get_session_data()["oauth"]["state"]
+    r = client.get(f"/auth/callback?code=abc&state={state}", follow_redirects=False)
+    assert r.status_code in (302, 303)
+    assert fake.revoked == ["token-for-abc"]
+    with db.connect() as conn:
+        assert services.get_user_by_acct(conn, "bob@ex.social")
+
+
+def test_upload_dedup_and_private_visibility(client):
+    alice, bob = make_user(), make_user("bob@example.social")
+    login_as(client, alice)
+    r = upload(client, ("cat.png", png_bytes()), ("cat-again.png", png_bytes()))
+    assert len(r["added"]) == 2 and r["added"][0]["id"] == r["added"][1]["id"]  # same image
+    s = r["added"][0]
+    assert s["name"] == "cat" and s["status"] == "private"
+    assert client.get(f"/img/{s['sha']}.webp").status_code == 200
+    # bob can't see alice's private image, nor can anonymous visitors
+    login_as(client, bob)
+    assert client.get(f"/img/{s['sha']}.png").status_code == 404
+    logout(client)
+    assert client.get(f"/img/{s['sha']}.png").status_code == 404
+
+
+def test_upload_rejects_garbage_and_strips_metadata(client):
+    alice = make_user()
+    login_as(client, alice)
+    r = upload(client, ("x.png", b"<?php echo 1; ?>"))
+    assert r["added"] == [] and "readable image" in r["errors"][0]
+    # A JPEG with EXIF comes back as a metadata-free PNG
+    import io
+
+    from PIL import Image
+
+    im = Image.new("RGB", (64, 64), (10, 200, 10))
+    exif = Image.Exif()
+    exif[0x010F] = "SecretCam"
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", exif=exif)
+    r = upload(client, ("photo.jpg", buf.getvalue()))
+    sha = r["added"][0]["sha"]
+    stored = storage.image_path(sha).read_bytes()
+    assert stored.startswith(b"\x89PNG") and b"SecretCam" not in stored
+
+
+def test_decompression_bomb_rejected(client):
+    import io
+
+    from PIL import Image
+
+    alice = make_user()
+    login_as(client, alice)
+    buf = io.BytesIO()
+    Image.new("1", (9000, 9000)).save(buf, "PNG")  # 81 MP, tiny file
+    r = upload(client, ("bomb.png", buf.getvalue()))
+    assert r["added"] == [] and "too many pixels" in r["errors"][0]
+
+
+def test_quota(client, monkeypatch):
+    from sticker_homes.config import settings
+
+    monkeypatch.setattr(settings, "user_max_stickers", 1)
+    login_as(client, make_user())
+    upload(client, ("a.png", png_bytes()))
+    r = upload(client, ("b.png", png_bytes(color=(0, 0, 255, 255))))
+    assert r["added"] == [] and "limit" in r["errors"][0]
+
+
+def test_url_fetch_blocks_private_addresses(client):
+    login_as(client, make_user())
+    for url in (
+        "http://127.0.0.1/x.png",
+        "http://localhost/x.png",
+        "http://10.0.0.1/a.png",
+        "http://100.74.250.95:8001/",
+        "file:///etc/passwd",
+        "http://[::1]/x.png",
+        "http://169.254.169.254/latest/meta-data",
+    ):
+        r = upload(client, url=url)
+        assert r["added"] == [], url
+        assert r["errors"], url
+
+
+def test_library_review_flow(client):
+    alice, admin = make_user(), make_user("root@example.social", admin=True)
+    login_as(client, alice)
+    s = upload(client, ("star.png", png_bytes()))["added"][0]
+    token = csrf(client, "/library?tab=mine")
+    # a licence that requires attribution needs a credit before submitting
+    client.post(f"/stickers/{s['id']}/edit", data={"_csrf_token": token, "license": "cc-by"})
+    client.post(f"/stickers/{s['id']}/submit", data={"_csrf_token": token})
+    with db.connect() as conn:
+        assert services.get_sticker(conn, s["id"])["status"] == "private"
+    client.post(
+        f"/stickers/{s['id']}/edit",
+        data={"_csrf_token": token, "name": "Star", "tags": "Star Shiny!", "credit": "my own art"},
+    )
+    client.post(f"/stickers/{s['id']}/submit", data={"_csrf_token": token})
+    with db.connect() as conn:
+        st = services.get_sticker(conn, s["id"])
+        assert st["status"] == "pending" and st["tags"] == "star shiny"
+    # non-admins get a 404 from the admin area
+    assert client.get("/admin").status_code == 404
+    login_as(client, admin)
+    page = client.get("/admin")
+    assert page.status_code == 200 and "Star" in page.text
+    token = csrf(client, "/admin")
+    client.post(
+        f"/admin/stickers/{s['id']}/review", data={"_csrf_token": token, "decision": "approve"}
+    )
+    logout(client)
+    assert "Star" in client.get("/library").text
+    assert client.get(f"/img/{s['sha']}.png").status_code == 200
+
+
+def make_home(client, title="Favourite stickers"):
+    token = csrf(client, "/homes")
+    r = client.post(
+        "/homes",
+        data={"_csrf_token": token, "title": title, "theme": "candy"},
+        follow_redirects=False,
+    )
+    assert r.status_code in (302, 303), r.text
+    return r.headers["location"]
+
+
+def test_home_designs_sheets_export_and_public_page(client):
+    alice, bob = make_user(), make_user("bob@example.social")
+    login_as(client, alice)
+    s = upload(client, ("cat.png", png_bytes()))["added"][0]
+    s2 = upload(client, ("dog.png", png_bytes(color=(0, 0, 200, 255))))["added"][0]
+    edit_url = make_home(client)
+    assert edit_url == "/user/alice@example.social/home/favourite-stickers/edit"
+    assert client.get(edit_url).status_code == 200
+    with db.connect() as conn:
+        home = services.get_home_by_path(conn, "alice@example.social", "favourite-stickers")
+    hdr = {"x-csrftoken": csrf(client, edit_url)}
+    hid = home["id"]
+
+    # designs: add two, state lists them
+    r = client.post(f"/api/homes/{hid}/stickers", json={"add": [s["id"], s2["id"]]}, headers=hdr)
+    assert [x["name"] for x in r.json()["stickers"]] == ["cat", "dog"]
+    # the picker's public tab lists approved stickers, the user's own included
+    with db.connect() as conn:
+        conn.execute("UPDATE stickers SET status = 'public' WHERE id = ?", (s2["id"],))
+    pub = client.get("/api/library").json()
+    assert [x["name"] for x in pub["stickers"]] == ["dog"] and not pub["more"]
+    assert client.get("/api/library", params={"q": "og"}).json()["stickers"][0]["name"] == "dog"
+    assert client.get("/api/library", params={"q": "dog"}).json()["stickers"][0]["name"] == "dog"
+    assert client.get("/api/library", params={"q": "cat"}).json()["stickers"] == []
+    # a new sheet starts with every design at the default size
+    r = client.post(f"/api/homes/{hid}/sheets", json={}, headers=hdr).json()
+    sheet_id = r["id"]
+    assert r["url"].endswith(f"/sheet/{sheet_id}/edit")
+    assert client.get(r["url"]).status_code == 200
+    state = client.get(f"/api/sheets/{sheet_id}").json()
+    assert [i["size"] for i in state["items"]] == [50, 50] and state["sheet"]["title"] == "Sheet 1"
+    assert [x["name"] for x in state["library"]] == ["cat", "dog"]
+
+    items = [
+        {
+            "sticker": s["id"],
+            "size": 30,
+            "count": 3,
+            "fx": {"grayscale": 1},
+            "border": {"shape": "circle", "edge": "scallop", "offset": 99},
+        }
+    ]
+    r = client.put(
+        f"/api/sheets/{sheet_id}/items", json={"items": items, "options": {"gap": 1}}, headers=hdr
+    )
+    assert r.json()["ok"]
+    state = client.get(f"/api/sheets/{sheet_id}").json()
+    assert state["items"][0]["border"]["offset"] == 8  # clamped to the cutter limit
+    assert state["options"]["gap"] == 2  # clamped to the minimum
+    d = json.dumps({"sticker": s["id"], "size": 30, "fx": {}, "border": {}})
+    assert client.get("/api/preview", params={"d": d}).headers["content-type"] == "image/png"
+    # a sticker outside the home can't go on its sheets
+    out = upload(client, ("bird.png", png_bytes(color=(0, 200, 0, 255))))["added"][0]
+    bad = [{"sticker": out["id"], "size": 30, "count": 1}]
+    r = client.put(f"/api/sheets/{sheet_id}/items", json={"items": bad, "options": {}}, headers=hdr)
+    assert r.status_code == 400 and "isn't in this home" in r.json()["error"]
+
+    # bob can't touch alice's home or sheets, nor add her private sticker to his own home
+    login_as(client, bob)
+    bh = {"x-csrftoken": csrf(client, "/homes")}
+    assert (
+        client.put(f"/api/sheets/{sheet_id}/items", json={"items": items}, headers=bh).status_code
+        == 400
+    )
+    assert (
+        client.post(f"/api/homes/{hid}/stickers", json={"add": [s2["id"]]}, headers=bh).status_code
+        == 400
+    )
+    bob_edit = make_home(client, "Bob's")
+    with db.connect() as conn:
+        bob_home = services.get_home_by_path(conn, "bob@example.social", "bob-s")
+    bh = {"x-csrftoken": csrf(client, bob_edit)}
+    r = client.post(f"/api/homes/{bob_home['id']}/stickers", json={"add": [s["id"]]}, headers=bh)
+    assert r.json()["stickers"] == [] and "not available" in r.json()["problems"][0]
+    assert client.get("/user/alice@example.social/home/favourite-stickers").status_code == 404
+
+    # export: queue then run the worker step directly
+    login_as(client, alice)
+    e = client.post(f"/api/sheets/{sheet_id}/export", headers=hdr).json()
+    assert e["status"] == "queued"
+    import anyio
+
+    assert anyio.run(render.run_next_export) == e["id"]
+    e = client.get(f"/api/exports/{e['id']}").json()
+    assert e["status"] == "done", e
+    assert e["placed"] == 3 and e["pages"] == 1
+    pdf = client.get(e["pdf"])
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    assert "favourite-stickers-sheet-1.pdf" in pdf.headers["content-disposition"]
+    # unchanged sheet re-uses the build
+    assert client.post(f"/api/sheets/{sheet_id}/export", headers=hdr).json()["id"] == e["id"]
+    # a second sheet starts independent; duplicate + rename + delete work
+    dup = client.post(f"/api/sheets/{sheet_id}/duplicate", headers=hdr).json()["id"]
+    client.patch(f"/api/sheets/{dup}", json={"title": "Big ones"}, headers=hdr)
+    cards = client.get(f"/api/homes/{hid}").json()["sheets"]
+    assert [c["title"] for c in cards] == ["Sheet 1", "Big ones"] and cards[0]["export"]["id"] == e[
+        "id"
+    ]
+    assert cards[1]["export"] is None
+    assert client.delete(f"/api/sheets/{dup}", headers=hdr).json() == {"ok": True}
+
+    # make it public: bob (and anonymous) can now see the page, its images and the PDF
+    token = csrf(client, edit_url)
+    client.post(
+        f"/homes/{hid}/settings",
+        data={
+            "_csrf_token": token,
+            "title": "Favourite stickers",
+            "theme": "kraft",
+            "is_public": "on",
+            "blurb": "hello",
+            "emoji": "🐱",
+        },
+    )
+    logout(client)
+    page = client.get("/user/alice@example.social/home/favourite-stickers")
+    assert page.status_code == 200 and "Download PDF" in page.text and "Sheet 1" in page.text
+    assert client.get(f"/img/{s['sha']}.webp").status_code == 200
+    assert client.get(e["pdf"]).status_code == 200
+    assert "Favourite stickers" in client.get("/").text
+
+    # cloning copies designs and sheets but skips alice's private stickers
+    login_as(client, bob)
+    r = client.post(
+        f"/homes/{hid}/clone", data={"_csrf_token": csrf(client, "/")}, follow_redirects=True
+    )
+    assert "left out" in r.text
+
+    # removing a design drops it from the home's sheets too
+    login_as(client, alice)
+    hdr = {"x-csrftoken": csrf(client, edit_url)}
+    client.post(f"/api/homes/{hid}/stickers", json={"remove": [s["id"]]}, headers=hdr)
+    assert client.get(f"/api/sheets/{sheet_id}").json()["items"] == []
+
+
+def test_claims_form_and_rate_limit(client):
+    form = {
+        "kind": "copyright",
+        "name": "Rights Holder",
+        "email": "legal@example.com",
+        "target_url": "http://testserver/user/x/home/y",
+        "description": "This sticker is my registered character artwork.",
+        "good_faith": "on",
+    }
+    for _i in range(5):
+        r = client.post("/claims", data={**form, "_csrf_token": csrf(client, "/claims")})
+        assert r.status_code == 201 or r.status_code == 200, r.text
+        assert "Got it" in r.text
+    r = client.post("/claims", data={**form, "_csrf_token": csrf(client, "/claims")})
+    assert r.status_code == 400 and "several claims" in r.text
+    r = client.post(
+        "/claims", data={**form, "good_faith": "", "_csrf_token": csrf(client, "/claims")}
+    )
+    assert r.status_code == 400
+    with db.connect() as conn:
+        assert len(services.list_claims(conn)) == 5
+
+
+def test_takedown_hides_everywhere(client):
+    alice = make_user()
+    login_as(client, alice)
+    s = upload(client, ("cat.png", png_bytes()))["added"][0]
+    with db.connect() as conn:
+        services.review(conn, None, s["id"], True)
+        services.set_sticker_hidden(conn, s["id"], True)
+    logout(client)
+    assert client.get(f"/img/{s['sha']}.png").status_code == 404
+    assert "cat" not in client.get("/library").text
+
+
+def test_csrf_required(client):
+    login_as(client, make_user())
+    r = client.post("/homes", data={"title": "x"})
+    assert r.status_code == 403
+
+
+def test_security_headers(client):
+    r = client.get("/")
+    assert "script-src 'self'" in r.headers["content-security-policy"]
+    assert r.headers["x-frame-options"] == "DENY"
+
+
+def test_inline_sticker_api(client):
+    login_as(client, make_user())
+    s = upload(client, ("cat.png", png_bytes()))["added"][0]
+    assert s["license"] == "cc0"
+    h = {"x-csrftoken": csrf(client, "/library?tab=mine")}
+    r = client.patch(
+        f"/api/stickers/{s['id']}", json={"name": "Neko", "tags": "Cat, cute cat"}, headers=h
+    )
+    assert r.json()["sticker"]["name"] == "Neko" and r.json()["sticker"]["tags"] == "cat cute"
+    # CC0 (the default) needs no credit; CC BY does; a no-sharing licence is refused
+    assert (
+        client.post(f"/api/stickers/{s['id']}/submit", headers=h).json()["sticker"]["status"]
+        == "pending"
+    )
+    client.post(f"/api/stickers/{s['id']}/withdraw", headers=h)
+    client.patch(f"/api/stickers/{s['id']}", json={"license": "cc-by"}, headers=h)
+    assert "credit" in client.post(f"/api/stickers/{s['id']}/submit", headers=h).json()["error"]
+    client.patch(f"/api/stickers/{s['id']}", json={"credit": "me", "license": "arr"}, headers=h)
+    assert "licence" in client.post(f"/api/stickers/{s['id']}/submit", headers=h).json()["error"]
+    client.patch(f"/api/stickers/{s['id']}", json={"license": "cc-by"}, headers=h)
+    assert (
+        client.post(f"/api/stickers/{s['id']}/submit", headers=h).json()["sticker"]["status"]
+        == "pending"
+    )
+    assert client.patch(f"/api/stickers/{s['id']}", json={"license": "arr"}, headers=h).json()[
+        "error"
+    ]
+    assert client.patch(f"/api/stickers/{s['id']}", json={"license": "nope"}, headers=h).json()[
+        "error"
+    ]
+    assert (
+        client.post(f"/api/stickers/{s['id']}/withdraw", headers=h).json()["sticker"]["status"]
+        == "private"
+    )
+    assert client.delete(f"/api/stickers/{s['id']}", headers=h).json() == {"ok": True}
+    assert client.get("/library?tab=mine").text.count("data-sticker=") == 0
+
+
+def test_library_sorting(client):
+    login_as(client, make_user())
+    upload(client, ("b.png", png_bytes()), ("a.png", png_bytes(color=(0, 0, 200, 255))))
+
+    def names(sort):
+        t = client.get(f"/library?tab=mine&sort={sort}").text
+        return re.findall(r'data-field="name" value="([^"]*)"', t)
+
+    assert names("name") == ["a", "b"] and names("name-desc") == ["b", "a"]
+    assert names("bogus") == names("new") and len(names("untagged")) == 2
+
+
+def test_bulk_actions(client):
+    alice, bob = make_user(), make_user("bob@example.social")
+    login_as(client, alice)
+    r = upload(client, *[(f"s{i}.png", png_bytes(color=(i * 30, 50, 90, 255))) for i in range(4)])
+    ids = [s["id"] for s in r["added"]]
+    h = {"x-csrftoken": csrf(client, "/library?tab=mine")}
+
+    def bulk(action, value="", pick=None):
+        return client.post(
+            "/api/stickers/bulk",
+            json={"ids": ids if pick is None else pick, "action": action, "value": value},
+            headers=h,
+        ).json()
+
+    assert all(s["tags"] == "cute" for s in bulk("tag_add", "Cute")["stickers"])
+    bulk("tag_add", "pixel", ids[:2])
+    out = bulk("tag_remove", "cute", ids[:1])["stickers"]
+    assert out[0]["tags"] == "pixel"
+    assert all(s["license"] == "cc-by" for s in bulk("license", "cc-by")["stickers"])
+    d = bulk("submit")  # no credits yet: everything skipped, nothing breaks
+    assert len(d["problems"]) == 4 and d["stickers"] == []
+    client.patch(f"/api/stickers/{ids[0]}", json={"credit": "me"}, headers=h)
+    d = bulk("submit")
+    assert [s["status"] for s in d["stickers"]] == ["pending"] and len(d["problems"]) == 3
+    assert bulk("withdraw")["stickers"][0]["status"] == "private"
+    assert "error" in bulk("license", "nope") and "error" in bulk("tag_add", "!!")
+    # someone else's stickers are skipped, not touched
+    login_as(client, bob)
+    h = {"x-csrftoken": csrf(client, "/library?tab=mine")}
+    assert len(bulk("delete")["problems"]) == 4
+    login_as(client, alice)
+    h = {"x-csrftoken": csrf(client, "/library?tab=mine")}
+    assert bulk("delete")["deleted"] == ids
+    assert "error" in bulk("delete", pick=[])
+
+
+def test_search_index_follows_edits(client):
+    login_as(client, make_user())
+    s = upload(client, ("bugcat-nap.png", png_bytes()))["added"][0]
+    h = {"x-csrftoken": csrf(client, "/library?tab=mine")}
+
+    def mine(q):
+        t = client.get("/library", params={"tab": "mine", "q": q}).text
+        return re.findall(r'data-field="name" value="([^"]*)"', t)
+
+    assert mine("cat") == ["bugcat-nap"]  # inside a word, via the index
+    client.patch(f"/api/stickers/{s['id']}", json={"name": "Zebra", "tags": "striped"}, headers=h)
+    assert mine("cat") == [] and mine("zeb") == ["Zebra"] and mine("striped") == ["Zebra"]
+    assert mine("ze") == ["Zebra"]  # short queries fall back to a plain scan
+    client.delete(f"/api/stickers/{s['id']}", headers=h)
+    assert mine("zeb") == []
+
+
+def test_open_houses_and_likes(client):
+    alice, bob = make_user(), make_user("bob@example.social")
+    login_as(client, alice)
+    s = upload(client, ("cat.png", png_bytes()))["added"][0]
+    edit = make_home(client, "Cats")
+    with db.connect() as conn:
+        home = services.get_home_by_path(conn, "alice@example.social", "cats")
+    hdr = {"x-csrftoken": csrf(client, edit)}
+    client.post(f"/api/homes/{home['id']}/stickers", json={"add": [s["id"]]}, headers=hdr)
+    # private homes aren't listed or likable
+    assert "Cats" not in client.get("/houses").text
+    login_as(client, bob)
+    bh = {"x-csrftoken": csrf(client, "/houses")}
+    assert client.post(f"/api/homes/{home['id']}/like", headers=bh).status_code == 400
+    login_as(client, alice)
+    client.post(
+        f"/homes/{home['id']}/settings",
+        data={
+            "_csrf_token": csrf(client, edit),
+            "title": "Cats",
+            "theme": "kraft",
+            "is_public": "on",
+        },
+    )
+    page = client.get("/houses")
+    assert "Cats" in page.text and "Open houses" in page.text
+    assert client.post(f"/api/homes/{home['id']}/like", headers=hdr).json()["error"]  # own home
+    # bob likes (idempotently), the count shows, the list sorts, unliking works
+    login_as(client, bob)
+    assert client.post(f"/api/homes/{home['id']}/like", headers=bh).json() == {
+        "liked": True,
+        "count": 1,
+    }
+    assert client.post(f"/api/homes/{home['id']}/like", headers=bh).json()["count"] == 1
+    assert 'aria-pressed="true"' in client.get("/houses?sort=liked").text
+    assert 'aria-pressed="true"' in client.get("/user/alice@example.social/home/cats").text
+    assert client.delete(f"/api/homes/{home['id']}/like", headers=bh).json() == {
+        "liked": False,
+        "count": 0,
+    }
+    # anonymous visitors see the count and a login link, and the API needs login
+    logout(client)
+    assert "Log in to like" in client.get("/houses").text
+    anon = client.post(f"/api/homes/{home['id']}/like", headers=bh, follow_redirects=False)
+    assert anon.status_code in (302, 401, 403)
+
+
+def test_sticker_likes(client):
+    alice, bob = make_user(), make_user("bob@example.social")
+    login_as(client, alice)
+    s = upload(client, ("cat.png", png_bytes()))["added"][0]
+    with db.connect() as conn:
+        # private stickers can't be liked, public ones can
+        services.review(conn, None, s["id"], True)
+        conn.execute("UPDATE stickers SET status = 'private' WHERE id = ?", (s["id"],))
+    ah = {"x-csrftoken": csrf(client, "/library?tab=mine")}
+    login_as(client, bob)
+    bh = {"x-csrftoken": csrf(client, "/library")}
+    assert client.post(f"/api/stickers/{s['id']}/like", headers=bh).status_code == 400
+    with db.connect() as conn:
+        conn.execute("UPDATE stickers SET status = 'public' WHERE id = ?", (s["id"],))
+    assert client.post(f"/api/stickers/{s['id']}/like", headers=bh).json() == {
+        "liked": True,
+        "count": 1,
+    }
+    assert client.post(f"/api/stickers/{s['id']}/like", headers=bh).json()["count"] == 1
+    page = client.get("/library")
+    assert 'aria-pressed="true"' in page.text
+    assert "Most liked" in page.text
+    assert 'aria-pressed="true"' in client.get("/library?sort=liked").text
+    # owners can't like their own, and see the count
+    login_as(client, alice)
+    assert client.post(f"/api/stickers/{s['id']}/like", headers=ah).status_code == 400
+    assert "♥ 1" in client.get("/library?tab=mine").text
+    login_as(client, bob)
+    assert client.delete(f"/api/stickers/{s['id']}/like", headers=bh).json()["count"] == 0
+    logout(client)
+    assert "Log in to like" in client.get("/library").text

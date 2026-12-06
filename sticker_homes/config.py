@@ -1,0 +1,94 @@
+"""Runtime configuration, read from environment variables (and an optional .env file)."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from . import __version__
+
+load_dotenv()
+
+SITE_NAME = "sticker.homes"
+# The only scope we ask a user for: read their public profile. The site never
+# posts, follows or messages as a logged-in user.
+MASTODON_SCOPES = "read:accounts"
+
+
+@dataclass(slots=True)
+class Settings:
+    base_url: str = "http://localhost:8000"
+    secret_key: str = "change-me"
+    data_dir: Path = field(default_factory=lambda: Path("./data"))
+    debug: bool = False
+    # Per-client-IP cap on abusable POSTs (login, upload, claims), per minute per path.
+    rate_limit: int = 10
+    max_upload_mb: int = 15
+    user_quota_mb: int = 250
+    user_max_stickers: int = 600
+    uploads_per_hour: int = 120
+    min_free_gb: float = 2.0
+    render_workers: int = 4
+    contact_email: str = ""
+    version: str = __version__
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "homes.sqlite3"
+
+    @property
+    def backup_dir(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
+    def image_dir(self) -> Path:
+        return self.data_dir / "images"
+
+    @property
+    def export_dir(self) -> Path:
+        return self.data_dir / "exports"
+
+    @property
+    def session_secret(self) -> bytes:
+        # The cookie session backend wants exactly 16/24/32 bytes.
+        return hashlib.sha256(self.secret_key.encode()).digest()
+
+    @property
+    def host(self) -> str:
+        return self.base_url.split("://", 1)[-1].rstrip("/")
+
+    def url(self, path: str = "/") -> str:
+        return self.base_url.rstrip("/") + "/" + path.lstrip("/")
+
+
+def _truthy(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _int(name: str, default: int) -> int:
+    return int(os.environ.get(name, "") or default)
+
+
+def load_settings() -> Settings:
+    return Settings(
+        base_url=os.environ.get("HOMES_BASE_URL", "http://localhost:8000").rstrip("/"),
+        secret_key=os.environ.get("HOMES_SECRET_KEY", "change-me"),
+        data_dir=Path(os.environ.get("HOMES_DATA_DIR", "./data")).expanduser(),
+        debug=_truthy(os.environ.get("HOMES_DEBUG")),
+        rate_limit=_int("HOMES_RATE_LIMIT", 10),
+        max_upload_mb=_int("HOMES_MAX_UPLOAD_MB", 15),
+        user_quota_mb=_int("HOMES_USER_QUOTA_MB", 250),
+        user_max_stickers=_int("HOMES_USER_MAX_STICKERS", 600),
+        uploads_per_hour=_int("HOMES_UPLOADS_PER_HOUR", 120),
+        min_free_gb=float(os.environ.get("HOMES_MIN_FREE_GB", "") or 2),
+        render_workers=_int("HOMES_RENDER_WORKERS", 4),
+        contact_email=os.environ.get("HOMES_CONTACT_EMAIL", "").strip(),
+        version=os.environ.get("HOMES_VERSION", "").strip() or __version__,
+    )
+
+
+settings = load_settings()

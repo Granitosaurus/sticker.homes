@@ -1,0 +1,19 @@
+{% extends "base.html.jinja" %}
+{% from "_macros.html.jinja" import house %}
+{% block title %}@{{ owner.acct }} · {{ site_name }}{% endblock %}
+{% block content %}
+<header class="flex items-center gap-4 mb-8">
+  {% if owner.avatar_url %}<img src="{{ owner.avatar_url }}" alt="" class="w-16 h-16 rounded-2xl border-2 border-base-content" />{% endif %}
+  <div>
+    <h1 class="font-display text-3xl">{{ owner.display_name }}</h1>
+    <a class="link text-base-content/70" href="{{ owner.profile_url }}" rel="noopener me">@{{ owner.acct }}</a>
+  </div>
+</header>
+{% if homes %}
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">
+  {% for h in homes %}{{ house(h, covers) }}{% endfor %}
+</div>
+{% else %}
+<div class="panel p-8 text-base-content/70">No public homes on this street yet.</div>
+{% endif %}
+{% endblock %}
