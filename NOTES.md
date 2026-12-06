@@ -111,6 +111,16 @@ Why things are the way they are. First iteration: 2026-12-06.
 - Uploads start as soon as files are chosen/dropped, in batches of 5 per request
   (the write rate limit counts requests, not files).
 
+## Review fixes (0.1)
+
+- Edits to name/tags/credit/licence of a *public* sticker send it back to `pending`
+  (re-review); CC BY etc. can't be saved without a credit while shared.
+- `db.connect()` uses `BEGIN IMMEDIATE` (one writer at a time, no busy-upgrade errors).
+- Mastodon instance hosts must resolve to public addresses (`mastodon._require_public`);
+  the check isn't pinned to the connection like `storage.fetch_url`, so DNS rebinding
+  is a residual risk. stork's egress firewall is the second layer.
+- Search is FTS5 (trigram) over name/tags/credit; likes are one row per (home|sticker, user).
+
 ## Follow-ups
 
 - Deploy wiring on stork: the `giveaway-quest` treatment (compose unit, tag

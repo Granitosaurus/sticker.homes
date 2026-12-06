@@ -47,7 +47,7 @@ def serve(
         reload=reload,
         workers=1,
         proxy_headers=True,
-        forwarded_allow_ips="*",
+        forwarded_allow_ips=os.environ.get("HOMES_TRUSTED_PROXIES", "127.0.0.1"),
         reload_dirs=[str(Path(__file__).parent)] if reload else None,
     )
 

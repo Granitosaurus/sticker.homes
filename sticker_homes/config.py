@@ -73,10 +73,21 @@ def _int(name: str, default: int) -> int:
     return int(os.environ.get(name, "") or default)
 
 
+def _check_secret(base_url: str, secret: str) -> str:
+    """A public (https) site must not run on the placeholder or a short secret key."""
+    if base_url.startswith("https://") and (secret == "change-me" or len(secret) < 32):
+        raise SystemExit(
+            "HOMES_SECRET_KEY must be set to a random string of 32+ characters "
+            "when HOMES_BASE_URL is https (try: openssl rand -hex 32)."
+        )
+    return secret
+
+
 def load_settings() -> Settings:
+    base_url = os.environ.get("HOMES_BASE_URL", "http://localhost:8000").rstrip("/")
     return Settings(
-        base_url=os.environ.get("HOMES_BASE_URL", "http://localhost:8000").rstrip("/"),
-        secret_key=os.environ.get("HOMES_SECRET_KEY", "change-me"),
+        base_url=base_url,
+        secret_key=_check_secret(base_url, os.environ.get("HOMES_SECRET_KEY", "change-me")),
         data_dir=Path(os.environ.get("HOMES_DATA_DIR", "./data")).expanduser(),
         debug=_truthy(os.environ.get("HOMES_DEBUG")),
         rate_limit=_int("HOMES_RATE_LIMIT", 10),

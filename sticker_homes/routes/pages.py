@@ -269,7 +269,9 @@ def home_settings(
         flash(request, str(exc), "error")
         with db.connect() as conn:
             home = services.get_home(conn, home_id)
-        return Redirect(services.home_url(home) + "/edit" if home else "/homes")
+        if home and home["owner_id"] == user["id"]:
+            return Redirect(services.home_url(home) + "/edit")
+        return Redirect("/homes")
 
 
 @post("/homes/{home_id:int}/delete", sync_to_thread=True, guards=[require_login])

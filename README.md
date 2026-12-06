@@ -34,7 +34,8 @@ Mastodon redirects back to `HOMES_BASE_URL/auth/callback`, so log in through
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOMES_BASE_URL` | `http://localhost:8000` | Public URL: OAuth redirect, share links, sitemap |
-| `HOMES_SECRET_KEY` | `change-me` | Signs session + CSRF cookies, keys the claims IP hash |
+| `HOMES_SECRET_KEY` | `change-me` | Signs session + CSRF cookies, keys the claims IP hash. The app refuses to start with the default or under 32 chars when `HOMES_BASE_URL` is https |
+| `HOMES_TRUSTED_PROXIES` | `127.0.0.1` | Peers whose `X-Forwarded-For` is believed (the tunnel/proxy address, e.g. the cloudflared container IP). Never `*` |
 | `HOMES_DATA_DIR` | `./data` | `homes.sqlite3`, `images/`, `exports/`, `backups/` |
 | `HOMES_DEBUG` | off | Tracebacks in responses |
 | `HOMES_RATE_LIMIT` | `10` | Per-IP POSTs/minute on login, uploads, claims; `0` disables |

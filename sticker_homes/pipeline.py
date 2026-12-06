@@ -149,6 +149,15 @@ def _mix(full: np.ndarray, a: float) -> np.ndarray:
     return np.eye(3, dtype=np.float32) * (1 - a) + full * a
 
 
+def clamp(v, lo: float, hi: float, default: float) -> float:
+    """float(v) limited to [lo, hi]; anything that isn't a finite number gives `default`."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return default
+    return min(max(x, lo), hi) if math.isfinite(x) else default
+
+
 def clean_fx(fx) -> dict:
     """Validate an effects dict (from JSON) into FX_DEFAULT's types and ranges."""
     out = dict(FX_DEFAULT)
@@ -165,7 +174,7 @@ def clean_fx(fx) -> dict:
                 "brightness": (0, 2),
                 "contrast": (0, 3),
             }.get(k, (0, 1))
-            out[k] = min(max(float(v), lo), hi)
+            out[k] = clamp(v, lo, hi, d)
     return out
 
 
@@ -283,11 +292,7 @@ def clean_border(b, opts: Options) -> dict:
         "depth": opts.depth,
     }
     for k, (lo, hi) in BORDER_LIMITS.items():
-        try:
-            v = float(b.get(k, defaults[k]))
-        except (TypeError, ValueError):
-            v = defaults[k]
-        out[k] = min(max(v, lo), hi)
+        out[k] = clamp(b.get(k, defaults[k]), lo, hi, defaults[k])
     out["depth"] = min(out["depth"], out["tooth"] / 2)
     return out
 

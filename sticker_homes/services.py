@@ -20,6 +20,13 @@ def upsert_user(conn: sqlite3.Connection, instance: str, account: mastodon.Remot
     """Create or refresh a user from their profile. The OAuth token is deliberately not kept."""
     ts = db.iso(db.now())
     acct = f"{account.username}@{instance}".lower()
+    # The acct is unique: a stale row that held this name (the account was renamed
+    # or deleted and re-registered) gives it up.
+    conn.execute(
+        "UPDATE users SET acct = acct || '~' || id"
+        " WHERE acct = ? AND NOT (instance = ? AND remote_id = ?)",
+        (acct, instance, account.remote_id),
+    )
     conn.execute(
         """INSERT INTO users (instance, remote_id, acct, username, display_name, avatar_url,
                               profile_url, account_created_at, created_at, last_login_at)
@@ -263,15 +270,22 @@ def update_sticker(
         raise InputError("Unknown licence.")
     if license == "arr" and s["status"] in ("pending", "public"):
         raise InputError("Make it private before choosing 'All rights reserved'.")
+    new = (
+        (clean_text(name, NAME_MAX) or s["name"]) if name is not None else s["name"],
+        clean_tags(tags) if tags is not None else s["tags"],
+        clean_text(credit, CREDIT_MAX) if credit is not None else s["credit"],
+        license if license is not None else s["license"],
+    )
+    changed = new != (s["name"], s["tags"], s["credit"], s["license"])
+    shared = s["status"] in ("pending", "public")
+    if shared and new[3] in CREDIT_LICENSES and not new[2]:
+        raise InputError(f"{LICENSES[new[3]][0]} needs a credit: add who made it.")
+    # Edits to a sticker in the public library are reviewed again.
+    status = "pending" if changed and s["status"] == "public" else s["status"]
     conn.execute(
-        "UPDATE stickers SET name = ?, tags = ?, credit = ?, license = ? WHERE id = ?",
-        (
-            (clean_text(name, NAME_MAX) or s["name"]) if name is not None else s["name"],
-            clean_tags(tags) if tags is not None else s["tags"],
-            clean_text(credit, CREDIT_MAX) if credit is not None else s["credit"],
-            license if license is not None else s["license"],
-            s["id"],
-        ),
+        "UPDATE stickers SET name = ?, tags = ?, credit = ?, license = ?, status = ?,"
+        " submitted_at = CASE WHEN ? != status THEN ? ELSE submitted_at END WHERE id = ?",
+        (*new, status, status, db.iso(db.now()), s["id"]),
     )
     return get_sticker(conn, s["id"])
 
@@ -534,10 +548,7 @@ def clean_options(raw: object) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     out: dict = {}
     for k, (d, lo, hi) in OPTION_LIMITS.items():
-        try:
-            out[k] = min(max(float(raw.get(k, d)), lo), hi)
-        except (TypeError, ValueError):
-            out[k] = d
+        out[k] = pipeline.clamp(raw.get(k, d), lo, hi, d)
     for k, d in BOOL_OPTIONS.items():
         out[k] = bool(raw.get(k, d))
     return out
@@ -1077,7 +1088,7 @@ def save_sheet_items(
             raise InputError("Bad request.")
         try:
             sid = int(it.get("sticker"))
-            size = min(max(float(it.get("size", SHEET_DEFAULT_SIZE)), 5.0), 270.0)
+            size = pipeline.clamp(it.get("size"), 5.0, 270.0, SHEET_DEFAULT_SIZE)
             count = min(max(int(it.get("count", 1)), 1), 99)
         except (TypeError, ValueError) as exc:
             raise InputError("Bad request.") from exc
@@ -1332,9 +1343,11 @@ def prune_exports(conn: sqlite3.Connection) -> int:
     """Drop failed/old builds, keeping each sheet's newest successful one."""
     cutoff = db.iso(db.now() - timedelta(days=KEEP_EXPORT_DAYS))
     rows = conn.execute(
-        """SELECT e.id FROM exports e WHERE e.status IN ('done', 'failed') AND (
-             e.created_at < ? OR e.id < (SELECT MAX(id) FROM exports x
-                                         WHERE x.sheet_id = e.sheet_id AND x.status = 'done'))""",
+        """SELECT e.id FROM exports e WHERE
+             (e.status = 'failed' AND e.created_at < ?)
+             OR (e.status = 'done' AND e.id < (
+                 SELECT MAX(id) FROM exports x
+                 WHERE x.sheet_id = e.sheet_id AND x.status = 'done'))""",
         (cutoff,),
     ).fetchall()
     for r in rows:

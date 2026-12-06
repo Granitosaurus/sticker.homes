@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 import sqlite3
 from dataclasses import dataclass
 from urllib.parse import urlencode
@@ -21,6 +23,23 @@ TIMEOUT = httpx.Timeout(15.0)
 
 class MastodonError(Exception):
     pass
+
+
+def _require_public(instance: str) -> None:
+    """Refuse instance hosts that are IP literals or resolve to non-public addresses."""
+    try:
+        ipaddress.ip_address(instance)
+    except ValueError:
+        pass
+    else:
+        raise MastodonError("That does not look like a Mastodon server name.")
+    try:
+        infos = socket.getaddrinfo(instance, 443, type=socket.SOCK_STREAM)
+        addrs = [ipaddress.ip_address(i[4][0]) for i in infos]
+    except (OSError, UnicodeError) as exc:
+        raise MastodonError(f"Couldn't find {instance}.") from exc
+    if not addrs or any(not a.is_global or a.is_multicast for a in addrs):
+        raise MastodonError("That server isn't on the public internet.")
 
 
 def normalize_instance(raw: str) -> str:
@@ -45,6 +64,7 @@ def get_or_register_app(conn: sqlite3.Connection, instance: str) -> dict:
     app = conn.execute("SELECT * FROM mastodon_apps WHERE instance = ?", (instance,)).fetchone()
     if app and app["redirect_uri"] == uri and app["scopes"] == MASTODON_SCOPES:
         return app
+    _require_public(instance)
     try:
         resp = httpx.post(
             f"https://{instance}/api/v1/apps",
@@ -87,6 +107,7 @@ def authorize_url(app: dict, state: str) -> str:
 
 
 def exchange_code(app: dict, code: str) -> str:
+    _require_public(app["instance"])
     try:
         resp = httpx.post(
             f"https://{app['instance']}/oauth/token",
@@ -144,6 +165,7 @@ def account_from_json(instance: str, data: dict) -> RemoteAccount:
 
 
 def verify_credentials(instance: str, token: str) -> RemoteAccount:
+    _require_public(instance)
     try:
         resp = httpx.get(
             f"https://{instance}/api/v1/accounts/verify_credentials",
@@ -163,6 +185,7 @@ def revoke_token(app: dict, token: str) -> None:
     user's Mastodon "Authorized apps" page.
     """
     try:
+        _require_public(app["instance"])
         httpx.post(
             f"https://{app['instance']}/oauth/revoke",
             data={
@@ -172,5 +195,5 @@ def revoke_token(app: dict, token: str) -> None:
             },
             timeout=TIMEOUT,
         )
-    except httpx.HTTPError:
+    except (httpx.HTTPError, MastodonError):
         pass

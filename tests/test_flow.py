@@ -1,6 +1,7 @@
 import json
 import re
 
+import pytest
 from conftest import csrf, login_as, logout, make_user, png_bytes, upload
 
 from sticker_homes import db, render, services, storage
@@ -506,3 +507,62 @@ def test_sticker_likes(client):
     assert client.delete(f"/api/stickers/{s['id']}/like", headers=bh).json()["count"] == 0
     logout(client)
     assert "Log in to like" in client.get("/library").text
+
+
+def test_review_fixes(client, monkeypatch):
+    import math
+
+    from sticker_homes import config, mastodon, pipeline
+    from sticker_homes.routes.auth import _safe_next
+
+    # a public https site refuses the placeholder secret
+    with pytest.raises(SystemExit):
+        config._check_secret("https://sticker.homes", "change-me")
+    config._check_secret("https://sticker.homes", "x" * 32)
+    config._check_secret("http://localhost:8000", "change-me")
+
+    # next= only accepts plain local paths
+    assert _safe_next("/library?tab=mine") == "/library?tab=mine"
+    for bad in ("/\\evil.example", "//evil.example", "https://evil.example", "/a\nb", None):
+        assert _safe_next(bad) == "/"
+
+    # instance hosts must be public names
+    for bad in ("127.0.0.1", "localhost.localdomain"):
+        with pytest.raises(mastodon.MastodonError):
+            mastodon._require_public(bad)
+
+    # non-finite numbers fall back to defaults
+    assert pipeline.clamp("nan", 5, 270, 50) == 50
+    assert pipeline.clamp(float("inf"), 5, 270, 50) == 50
+    assert pipeline.clamp("x", 5, 270, 50) == 50
+    assert pipeline.clamp(1e9, 5, 270, 50) == 270
+    assert math.isfinite(pipeline.clean_fx({"hue": "nan", "sepia": None})["hue"])
+
+    # a renamed/re-registered account takes over a stale acct instead of failing
+    def acct(remote_id):
+        return mastodon.RemoteAccount(remote_id, "alice", "Alice", "", "https://x.social/@a", None)
+
+    with db.connect() as conn:
+        first = services.upsert_user(conn, "x.social", acct("1"))
+        second = services.upsert_user(conn, "x.social", acct("2"))
+        assert second["acct"] == "alice@x.social" and second["id"] != first["id"]
+
+    # editing a public sticker sends it back to review; CC BY still needs a credit
+    alice = make_user("ed@example.social")
+    login_as(client, alice)
+    s = upload(client, ("cat.png", png_bytes()))["added"][0]
+    with db.connect() as conn:
+        services.review(conn, None, s["id"], True)
+        edited = services.update_sticker(conn, alice, s["id"], name="Other name")
+        assert edited["status"] == "pending"
+        with pytest.raises(services.InputError):
+            services.update_sticker(conn, alice, s["id"], license="cc-by")
+
+    # another user's home settings don't leak its URL
+    login_as(client, make_user("eve@example.social"))
+    r = client.post(
+        f"/homes/{1}/settings",
+        data={"_csrf_token": csrf(client, "/homes"), "title": "x"},
+        follow_redirects=False,
+    )
+    assert r.headers.get("location", "/homes") == "/homes"

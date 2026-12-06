@@ -334,7 +334,8 @@ def connect(path: Path | None = None) -> Iterator[sqlite3.Connection]:
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=10000")
     try:
-        conn.execute("BEGIN")
+        # Take the write lock up front: no busy upgrade, no check-then-write races.
+        conn.execute("BEGIN IMMEDIATE")
         yield conn
         conn.execute("COMMIT")
     except BaseException:

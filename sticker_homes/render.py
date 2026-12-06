@@ -174,7 +174,7 @@ _preview_slots = threading.BoundedSemaphore(2)  # CPU guard: at most two renders
 
 def sticker_preview(sha: str, size: float, fx: object, border: object) -> bytes:
     """One sticker exactly as it will print (effects + cut line), at low resolution."""
-    size = min(max(float(size or 50), 5.0), 270.0)
+    size = pipeline.clamp(size or 50, 5.0, 270.0, 50.0)
     fx = pipeline.clean_fx(fx if isinstance(fx, dict) else {})
     border = services.clean_border(border)
     key = json.dumps([sha, size, fx, border], sort_keys=True)

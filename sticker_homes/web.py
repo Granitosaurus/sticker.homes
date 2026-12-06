@@ -17,8 +17,8 @@ from .config import SITE_NAME, settings
 
 
 def client_ip(request: Request) -> str:
-    # uvicorn runs with proxy_headers=True, so this is the address Cloudflare
-    # forwarded, not the tunnel's.
+    # uvicorn runs with proxy_headers=True and only trusts X-Forwarded-For from
+    # HOMES_TRUSTED_PROXIES, so this is the real client when behind the tunnel.
     return request.client.host if request.client else "unknown"
 
 

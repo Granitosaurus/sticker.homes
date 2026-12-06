@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 from typing import Annotated
+from urllib.parse import urlencode, urlsplit
 
 from litestar import Request, Router, get, post
 from litestar.di import NamedDependency
@@ -19,9 +20,14 @@ Form = Annotated[dict[str, str], Body(media_type=RequestEncodingType.URL_ENCODED
 
 def _safe_next(value: str | None) -> str:
     """Only allow local, absolute paths as post-login destinations."""
-    if value and value.startswith("/") and not value.startswith("//"):
-        return value
-    return "/"
+    if not value or not value.startswith("/") or len(value) > 500:
+        return "/"
+    if any(c in value for c in "\\\r\n\t") or any(ord(c) < 32 for c in value):
+        return "/"
+    parts = urlsplit(value)
+    if parts.scheme or parts.netloc or value.startswith("//"):
+        return "/"
+    return value
 
 
 @get("/login", sync_to_thread=True)
@@ -48,7 +54,7 @@ def login_start(request: Request, data: Form) -> Redirect:
             app = mastodon.get_or_register_app(conn, instance)
     except mastodon.MastodonError as exc:
         flash(request, str(exc), "error")
-        return Redirect(f"/auth/login?next={next_url}")
+        return Redirect("/auth/login?" + urlencode({"next": next_url}))
     state = secrets.token_urlsafe(24)
     request.session["oauth"] = {"state": state, "instance": instance, "next": next_url}
     request.session["last_instance"] = instance
