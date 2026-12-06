@@ -1,0 +1,10 @@
+[Unit]
+Description=Deploy the newest sticker.homes release tag, if not already running
+After=sticker-homes-compose.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projects/sticker-homes
+EnvironmentFile=%h/projects/sticker-homes/.env
+ExecStart=/run/current-system/sw/bin/uv run invoke deploy
+TimeoutStartSec=900
