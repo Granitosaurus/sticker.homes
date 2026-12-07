@@ -11,14 +11,19 @@
   const SVG = "http://www.w3.org/2000/svg";
   const PALETTE = ["#FFFFFF", "#FFD6E0", "#FFE9A8", "#B8E8C0", "#BFE3FF", "#D8C8FF",
     "#FF7A59", "#F4C430", "#2F9E8F", "#3B6FD4", "#7B4BB5", "#8B5A2B", "#2B2B2B"];
-  const RARE = new Set(["facial_hair", "accessory"]); // usually off when randomising
 
   let gen, active = 0;
   const sel = {parts: {}, colors: {}, stroke: "#000000", mirror: false};
 
   const pick = a => a[Math.floor(Math.random() * a.length)];
-  const fill = (frag, layerKey) =>
-    frag.replaceAll("{{FILL}}", sel.colors[layerKey] || "#FFFFFF").replaceAll("{{STROKE}}", sel.stroke);
+  const paint = (frag, colour) =>
+    frag.replaceAll("{{FILL}}", colour || "#FFFFFF").replaceAll("{{STROKE}}", sel.stroke);
+  // The chosen part of one layer, coloured; "" when the layer is off.
+  function fragment(L) {
+    const id = sel.parts[L.key];
+    if (!id) return "";
+    return paint(L.options.find(o => o.id === id).svg, sel.colors[L.color_from || L.key]);
+  }
 
   // Default view, widened to hold every chosen part (a few poses overflow it).
   // Keep in step with generators.view_for.
@@ -26,7 +31,7 @@
     let [x0, y0, w, h] = gen.view, x1 = x0 + w, y1 = y0 + h;
     for (const L of gen.layers) {
       const id = sel.parts[L.key];
-      if (!id) continue;
+      if (!id || L.into) continue;
       const [bx, by, bw, bh] = L.options.find(o => o.id === id).box;
       x0 = Math.min(x0, bx - 24); y0 = Math.min(y0, by - 24);
       x1 = Math.max(x1, bx + bw + 24); y1 = Math.max(y1, by + bh + 24);
@@ -38,9 +43,11 @@
     const [x, , w] = view;
     let body = "";
     for (const L of gen.layers) {
-      const id = sel.parts[L.key];
-      if (!id) continue;
-      const frag = fill(L.options.find(o => o.id === id).svg, L.key);
+      let frag = L.into ? "" : fragment(L);
+      if (!frag) continue;
+      for (const S of gen.layers) {
+        if (S.into === L.key) frag = frag.replaceAll(`{{${S.key}}}`, fragment(S));
+      }
       body += L.transform ? `<g transform="${L.transform}">${frag}</g>` : frag;
     }
     return sel.mirror ? `<g transform="translate(${2 * x + w} 0) scale(-1 1)">${body}</g>` : body;
@@ -62,7 +69,10 @@
     s.setAttribute("viewBox", `${x - pad} ${y - pad} ${w + 2 * pad} ${h + 2 * pad}`);
     s.setAttribute("class", "w-full h-16");
     s.setAttribute("aria-hidden", "true");
-    const frag = o ? fill(o.svg, L.key) : "";
+    // a print is drawn white and inverted onto the outfit, so show it in line colour here
+    const colour = L.into ? sel.stroke : sel.colors[L.color_from || L.key];
+    let frag = o ? paint(L.into ? o.svg.replaceAll("#FFFFFF", "{{STROKE}}") : o.svg, colour) : "";
+    frag = frag.replace(/\{\{[a-z_]+\}\}/g, ""); // empty slots
     s.innerHTML = L.transform ? `<g transform="${L.transform}">${frag}</g>` : frag;
     return s;
   }
@@ -71,14 +81,14 @@
     const b = document.createElement("button");
     b.type = "button";
     const on = (sel.parts[L.key] || null) === (o ? o.id : null);
-    b.className = "rounded-xl border-2 p-1 bg-base-100 hover:border-primary text-xs " +
-      (on ? "border-primary ring-2 ring-primary" : "border-base-content/20");
+    b.className = "rounded-xl border-2 p-1 bg-white text-neutral-900 hover:border-primary text-xs " +
+      (on ? "border-primary ring-2 ring-primary" : "border-neutral-300");
     b.title = o ? o.label : "None";
     b.setAttribute("aria-pressed", on ? "true" : "false");
     if (o) b.append(thumb(L, o));
     else {
       const none = document.createElement("div");
-      none.className = "h-16 flex items-center justify-center text-base-content/50";
+      none.className = "h-16 flex items-center justify-center text-neutral-500";
       none.textContent = "None";
       b.append(none);
     }
@@ -132,15 +142,15 @@
       return a;
     }));
     const rows = [];
-    if (L.fill) rows.push(colourRow(`${L.label} colour`, sel.colors[L.key], c => { sel.colors[L.key] = c; render(); }));
+    if (L.fill) rows.push(colourRow(`${L.fill_label || L.label} colour`, sel.colors[L.key], c => { sel.colors[L.key] = c; render(); }));
     rows.push(colourRow("Line colour", sel.stroke, c => { sel.stroke = c; render(); }));
     colors.replaceChildren(...rows);
-    grid.replaceChildren(tile(L, null), ...L.options.map(o => tile(L, o)));
+    grid.replaceChildren(...(L.required ? [] : [tile(L, null)]), ...L.options.map(o => tile(L, o)));
   }
 
   function randomise() {
     for (const L of gen.layers) {
-      sel.parts[L.key] = RARE.has(L.key) && Math.random() < 0.6 ? null : pick(L.options).id;
+      sel.parts[L.key] = Math.random() < (L.chance ?? 1) ? pick(L.options).id : null;
       if (L.fill) sel.colors[L.key] = pick(PALETTE);
     }
     sel.mirror = Math.random() < 0.5;
@@ -185,6 +195,11 @@
 
   fetch(root.dataset.src, {credentials: "same-origin"})
     .then(r => r.json())
-    .then(g => { gen = g; randomise(); render(); })
+    .then(g => {
+      gen = g;
+      active = g.layers.findIndex(l => l.options.length > 1); // open on a real choice
+      randomise();
+      render();
+    })
     .catch(() => say("Couldn't load the generator."));
 })();

@@ -1,5 +1,7 @@
 import io
 
+import pytest
+import resvg_py
 from conftest import csrf, login_as, logout, make_user
 from PIL import Image
 
@@ -83,14 +85,45 @@ def test_generate_needs_login_but_page_is_public(client):
     assert r.status_code in (302, 401, 403)
 
 
-def test_every_part_renders():
-    gen = generators.get("openpeeps")
+@pytest.mark.parametrize("gen_id", ["openpeeps", "notionists"])
+def test_every_part_renders(gen_id):
+    gen = generators.get(gen_id)
     for layer in gen["layers"]:
         for o in layer["options"]:
-            parts = {k: None for k in SEL["parts"]}
-            parts[layer["key"]] = o["id"]
-            sel = generators.clean_selection(gen, {"parts": parts})
-            assert Image.open(io.BytesIO(generators.render_png(gen, sel))).getbbox(), o["id"]
+            parts = {layer["key"]: o["id"]}
+            if host := layer.get("into"):
+                parts[host] = "variant01"
+            svg = generators.compose_svg(gen, generators.clean_selection(gen, {"parts": parts}))
+            assert "{{" not in svg and "style=" not in svg, o["id"]
+            png = resvg_py.svg_to_bytes(svg_string=svg, width=200)
+            assert Image.open(io.BytesIO(bytes(png))).getbbox(), o["id"]
+
+
+def test_notionists_print_sits_inside_the_outfit_and_skin_colour_carries(client):
+    gen = generators.get("notionists")
+    # every outfit with a print slot must visibly change when a print is picked,
+    # including the masked ones under open jackets (variant05, 07, 10)
+    for o in gen["layers"][1]["options"]:
+        if "{{graphic}}" not in o["svg"]:
+            continue
+        plain, printed = (
+            generators.render_png(
+                gen,
+                generators.clean_selection(gen, {"parts": {"clothes": o["id"], "graphic": g}}),
+            )
+            for g in (None, "saturn")
+        )
+        assert plain != printed, o["id"]
+    printed = {"parts": {"clothes": "variant05", "graphic": "saturn"}}
+    sel = generators.clean_selection(
+        gen, {"parts": {"gesture": "hand"}, "colors": {"head": "#123456"}}
+    )
+    assert sel["parts"]["head"] == "variant01"  # required layers are filled in
+    assert generators.compose_svg(gen, sel).count("#123456") >= 2
+    login_as(client, make_user())
+    r = gen_post(client, printed, "notionists")
+    assert r.status_code == 200, r.text
+    assert r.json()["sticker"]["credit"] == "Notionists by Zoish"
 
 
 def test_parts_that_overflow_the_canvas_are_not_cropped():

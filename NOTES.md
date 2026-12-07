@@ -162,5 +162,9 @@ Why things are the way they are. First iteration: 2026-12-06.
   (would need a `stickers.generator` JSON column + migration).
 - A few parts overflow the 850x1200 canvas (arms, tall hair), so boxes are measured on a larger canvas
   and the view widens to the chosen parts (`generators.view_for` / `viewFor` in generate.js).
-- To add a generator: drop a JSON with the same shape in `static/generators/`, no code changes.
+- Layer settings read by both composers: `required` (no "None"), `chance` (randomise), `color_from`
+  (paper areas follow another layer's colour, e.g. the hand follows skin), `into` (drawn inside another
+  layer at its `{{key}}` placeholder, e.g. a shirt print), `fill_label`.
+- Parts must not use `style` attributes (CSP). Use a class defined in both app.css and `generators.STYLE`.
+- To add a generator: write a build script (see `scripts/genlib.py`) that emits the same JSON shape.
 
