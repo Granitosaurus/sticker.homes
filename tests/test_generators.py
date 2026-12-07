@@ -1,0 +1,93 @@
+import io
+
+from conftest import csrf, login_as, logout, make_user
+from PIL import Image
+
+from sticker_homes import generators
+
+SEL = {
+    "parts": {
+        "body": "Hoodie",
+        "hair": "Afro",
+        "face": "Calm",
+        "facial_hair": "Chin",
+        "accessory": None,
+    },
+    "colors": {"body": "#3B6FD4", "hair": "#8B5A2B", "facial_hair": "#2B2B2B"},
+    "stroke": "#000000",
+}
+
+
+def gen_post(client, body, gen_id="openpeeps"):
+    token = csrf(client, "/generate/openpeeps")
+    return client.post(f"/api/generate/{gen_id}", json=body, headers={"x-csrftoken": token})
+
+
+def test_generate_saves_a_private_cc0_sticker_with_credit(client):
+    login_as(client, make_user())
+    r = gen_post(client, {**SEL, "name": "Me"})
+    assert r.status_code == 200, r.text
+    s = r.json()["sticker"]
+    assert (s["name"], s["license"], s["status"]) == ("Me", "cc0", "private")
+    assert s["credit"] == "Open Peeps by Pablo Stanley"
+    assert "peep" in s["tags"].split()
+    img = Image.open(io.BytesIO(client.get(f"/img/{s['sha']}.png").content))
+    assert img.mode == "RGBA" and 300 < img.width < 4000 and 300 < img.height < 4000
+    assert img.getchannel("A").getextrema()[0] == 0  # transparent background
+    # the same choices again land on the same sticker
+    again = gen_post(client, {**SEL, "name": "Me"}).json()
+    assert again["created"] is False and again["sticker"]["id"] == s["id"]
+
+
+def test_flip_changes_the_picture_and_colours_apply(client):
+    login_as(client, make_user())
+    a = gen_post(client, SEL).json()["sticker"]["sha"]
+    b = gen_post(client, {**SEL, "mirror": True}).json()["sticker"]["sha"]
+    c = gen_post(client, {**SEL, "colors": {**SEL["colors"], "body": "#FF0000"}}).json()["sticker"][
+        "sha"
+    ]
+    assert len({a, b, c}) == 3
+
+
+def test_generate_rejects_bad_input(client):
+    login_as(client, make_user())
+    bad = [
+        {**SEL, "parts": {**SEL["parts"], "hair": "../../etc/passwd"}},
+        {**SEL, "parts": {**SEL["parts"], "hair": ["Afro"]}},
+        {**SEL, "colors": {"body": "red"}},
+        {**SEL, "colors": {"body": '#000000"/><script>'}},
+        {**SEL, "stroke": "url(#x)"},
+        {"parts": {}},
+        {"parts": {k: None for k in SEL["parts"]}},
+    ]
+    for body in bad:
+        r = gen_post(client, body)
+        assert r.status_code == 400 and r.json()["error"], body
+    assert gen_post(client, SEL, "nope").status_code == 400
+
+
+def test_generate_needs_login_but_page_is_public(client):
+    logout(client)
+    assert client.get("/generate").status_code == 200
+    assert "Open Peeps" in client.get("/generate").text
+    assert client.get("/generate/openpeeps").status_code == 200
+    assert client.get("/generate/nope").status_code == 404
+    assert client.get("/generate/..%2f..%2fsecrets").status_code == 404
+    token = csrf(client, "/generate/openpeeps")
+    r = client.post(
+        "/api/generate/openpeeps",
+        json=SEL,
+        headers={"x-csrftoken": token},
+        follow_redirects=False,
+    )
+    assert r.status_code in (302, 401, 403)
+
+
+def test_every_part_renders():
+    gen = generators.get("openpeeps")
+    for layer in gen["layers"]:
+        for o in layer["options"]:
+            parts = {k: None for k in SEL["parts"]}
+            parts[layer["key"]] = o["id"]
+            sel = generators.clean_selection(gen, {"parts": parts})
+            assert Image.open(io.BytesIO(generators.render_png(gen, sel))).getbbox(), o["id"]

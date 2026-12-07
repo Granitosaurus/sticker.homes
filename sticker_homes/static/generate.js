@@ -1,0 +1,171 @@
+// Combination generator: pick one part per layer, see it live, save it as a sticker.
+// The saved PNG is rendered by the server from the same JSON (generators.py), so
+// keep `compose` in step with `compose_svg` there.
+(() => {
+  const root = document.querySelector("[data-generator]");
+  if (!root) return;
+  const CSRF = document.querySelector('meta[name="csrf-token"]')?.content || "";
+  const $ = sel => root.querySelector(sel);
+  const preview = $("[data-preview]"), tabs = $("[data-tabs]"), colors = $("[data-colors]");
+  const grid = $("[data-options]"), status = $("[data-status]");
+  const SVG = "http://www.w3.org/2000/svg";
+  const PALETTE = ["#FFFFFF", "#FFD6E0", "#FFE9A8", "#B8E8C0", "#BFE3FF", "#D8C8FF",
+    "#FF7A59", "#F4C430", "#2F9E8F", "#3B6FD4", "#7B4BB5", "#8B5A2B", "#2B2B2B"];
+  const RARE = new Set(["facial_hair", "accessory"]); // usually off when randomising
+
+  let gen, active = 0;
+  const sel = {parts: {}, colors: {}, stroke: "#000000", mirror: false};
+
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const fill = (frag, layerKey) =>
+    frag.replaceAll("{{FILL}}", sel.colors[layerKey] || "#FFFFFF").replaceAll("{{STROKE}}", sel.stroke);
+
+  function compose() {
+    const [x, y, w] = gen.view;
+    let body = "";
+    for (const L of gen.layers) {
+      const id = sel.parts[L.key];
+      if (!id) continue;
+      const frag = fill(L.options.find(o => o.id === id).svg, L.key);
+      body += L.transform ? `<g transform="${L.transform}">${frag}</g>` : frag;
+    }
+    return sel.mirror ? `<g transform="translate(${2 * x + w} 0) scale(-1 1)">${body}</g>` : body;
+  }
+
+  function drawPreview() {
+    preview.setAttribute("viewBox", gen.view.join(" "));
+    preview.innerHTML = compose();
+  }
+
+  function thumb(L, o) {
+    const [x, y, w, h] = L.box, pad = 10;
+    const s = document.createElementNS(SVG, "svg");
+    s.setAttribute("viewBox", `${x - pad} ${y - pad} ${w + 2 * pad} ${h + 2 * pad}`);
+    s.setAttribute("class", "w-full h-16");
+    s.setAttribute("aria-hidden", "true");
+    const frag = o ? fill(o.svg, L.key) : "";
+    s.innerHTML = L.transform ? `<g transform="${L.transform}">${frag}</g>` : frag;
+    return s;
+  }
+
+  function tile(L, o) {
+    const b = document.createElement("button");
+    b.type = "button";
+    const on = (sel.parts[L.key] || null) === (o ? o.id : null);
+    b.className = "rounded-xl border-2 p-1 bg-base-100 hover:border-primary text-xs " +
+      (on ? "border-primary ring-2 ring-primary" : "border-base-content/20");
+    b.title = o ? o.label : "None";
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    if (o) b.append(thumb(L, o));
+    else {
+      const none = document.createElement("div");
+      none.className = "h-16 flex items-center justify-center text-base-content/50";
+      none.textContent = "None";
+      b.append(none);
+    }
+    const label = document.createElement("div");
+    label.className = "truncate";
+    label.textContent = o ? o.label : "";
+    b.append(label);
+    b.addEventListener("click", () => { sel.parts[L.key] = o ? o.id : null; render(); });
+    return b;
+  }
+
+  function swatch(color, current, onPick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "w-6 h-6 rounded-full border-2 " + (current === color ? "border-primary ring-2 ring-primary" : "border-base-content/30");
+    b.style.background = color;
+    b.title = color;
+    b.setAttribute("aria-label", color);
+    b.addEventListener("click", () => onPick(color));
+    return b;
+  }
+
+  function colourRow(label, current, onPick) {
+    const wrap = document.createElement("div");
+    wrap.className = "flex flex-wrap items-center gap-1.5";
+    const t = document.createElement("span");
+    t.className = "text-sm font-semibold mr-1";
+    t.textContent = label;
+    wrap.append(t);
+    for (const c of PALETTE) wrap.append(swatch(c, current.toUpperCase(), onPick));
+    const custom = document.createElement("input");
+    custom.type = "color";
+    custom.value = current;
+    custom.className = "w-7 h-7 p-0 border-0 bg-transparent cursor-pointer";
+    custom.setAttribute("aria-label", `${label}: custom colour`);
+    custom.addEventListener("input", () => onPick(custom.value.toUpperCase(), true));
+    wrap.append(custom);
+    return wrap;
+  }
+
+  function render() {
+    drawPreview();
+    const L = gen.layers[active];
+    tabs.replaceChildren(...gen.layers.map((l, i) => {
+      const a = document.createElement("button");
+      a.type = "button";
+      a.setAttribute("role", "tab");
+      a.className = "tab " + (i === active ? "tab-active" : "");
+      a.textContent = l.label;
+      a.addEventListener("click", () => { active = i; render(); });
+      return a;
+    }));
+    const rows = [];
+    if (L.fill) rows.push(colourRow(`${L.label} colour`, sel.colors[L.key], c => { sel.colors[L.key] = c; render(); }));
+    rows.push(colourRow("Line colour", sel.stroke, c => { sel.stroke = c; render(); }));
+    colors.replaceChildren(...rows);
+    grid.replaceChildren(tile(L, null), ...L.options.map(o => tile(L, o)));
+  }
+
+  function randomise() {
+    for (const L of gen.layers) {
+      sel.parts[L.key] = RARE.has(L.key) && Math.random() < 0.6 ? null : pick(L.options).id;
+      if (L.fill) sel.colors[L.key] = pick(PALETTE);
+    }
+    sel.mirror = Math.random() < 0.5;
+    $("[data-mirror]").checked = sel.mirror;
+  }
+
+  function say(text, link) {
+    status.textContent = text || "";
+    if (link) {
+      status.append(" ");
+      const a = document.createElement("a");
+      a.href = link; a.className = "underline"; a.textContent = "View my stickers";
+      status.append(a);
+    }
+  }
+
+  async function save() {
+    const btn = $("[data-save]");
+    btn.disabled = true;
+    say("Saving…");
+    try {
+      const r = await fetch(`/api/generate/${gen.id}`, {
+        method: "POST",
+        headers: {"x-csrftoken": CSRF, "Content-Type": "application/json"},
+        credentials: "same-origin",
+        body: JSON.stringify({...sel, name: $("[data-name]").value}),
+      });
+      let d = {};
+      try { d = await r.json(); } catch (e) { /* not JSON */ }
+      if (!r.ok) say(d.error || `Couldn't save (${r.status}).`);
+      else say(d.created ? "Saved to your stickers." : "You already have this exact sticker.", "/library?tab=mine");
+    } catch (e) {
+      say("Couldn't reach the server.");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $("[data-random]").addEventListener("click", () => { randomise(); render(); });
+  $("[data-mirror]").addEventListener("change", e => { sel.mirror = e.target.checked; render(); });
+  $("[data-save]")?.addEventListener("click", save);
+
+  fetch(root.dataset.src, {credentials: "same-origin"})
+    .then(r => r.json())
+    .then(g => { gen = g; randomise(); render(); })
+    .catch(() => say("Couldn't load the generator."));
+})();

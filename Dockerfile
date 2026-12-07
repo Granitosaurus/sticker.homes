@@ -20,9 +20,10 @@ ARG DAISYUI_THEME_SHA256=e3dc6a029c5e98dadb1eb108aa7559dfc6dbe35b0334677093ce044
 WORKDIR /build
 COPY assets ./assets
 # Tailwind scans these for class names (assets/app.css @source's the
-# templates and editor.js); without them every utility is purged.
+# templates, editor.js and generate.js); without them every utility is purged.
 COPY sticker_homes/templates ./sticker_homes/templates
 COPY sticker_homes/static/editor.js ./sticker_homes/static/editor.js
+COPY sticker_homes/static/generate.js ./sticker_homes/static/generate.js
 RUN set -eux; \
     case "$TARGETARCH" in \
         amd64) tw_arch=linux-x64; tw_sha="$TAILWIND_SHA256_AMD64" ;; \

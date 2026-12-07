@@ -1,0 +1,17 @@
+{% extends "base.html.jinja" %}
+{% block title %}Generate stickers · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-4xl">
+  <h1 class="font-display text-4xl">Generate</h1>
+  <p class="text-base-content/70 mt-1 mb-6">Build a sticker from interchangeable parts, see it live, and save it to your stickers.</p>
+  <div class="grid sm:grid-cols-2 gap-4">
+    {% for g in generators %}
+    <a href="/generate/{{ g.id }}" class="panel p-5 block peel">
+      <h2 class="font-display text-2xl">{{ g.name }}</h2>
+      <p class="text-sm text-base-content/70 mt-1">{{ g.blurb }}</p>
+      <p class="text-xs text-base-content/60 mt-3">{{ g.credit }} · {{ licenses[g.license][0] }}</p>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
