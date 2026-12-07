@@ -691,3 +691,9 @@ def test_homepage_home(client, monkeypatch):
     monkeypatch.setattr(settings, "homepage_home", path)
     hero = client.get("/").text.split("From a pile of PNGs")[0]
     assert dog["sha"] in hero and cat["sha"] not in hero and path in hero
+
+
+def test_footer_links_source_and_verifies_mastodon(client):
+    page = client.get("/").text
+    assert 'rel="me" href="https://mastodon.art/@stickerhomes"' in page
+    assert 'href="https://github.com/Granitosaurus/sticker.homes"' in page

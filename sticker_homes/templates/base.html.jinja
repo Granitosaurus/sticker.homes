@@ -63,14 +63,26 @@
   </main>
 
   <footer class="border-t-2 border-base-content bg-base-100 text-sm">
-    <div class="mx-auto max-w-6xl px-4 py-5 flex flex-wrap gap-x-4 gap-y-2 items-center justify-between">
-      <p class="text-base-content/70">{{ site_name }} · stick it to your home printer</p>
-      <p class="flex flex-wrap gap-x-3 gap-y-1">
-        <a class="link link-hover" href="/about">How it works</a>
-        <a class="link link-hover" href="/about#rules">Content rules</a>
-        <a class="link link-hover" href="/claims">Copyright &amp; reports</a>
-        <span class="text-base-content/50">v{{ version }}</span>
-      </p>
+    <div class="mx-auto max-w-6xl px-4 py-6 space-y-5">
+      <div class="flex flex-wrap gap-4 items-center justify-between">
+        <div>
+          <p class="font-display text-xl">{{ site_name }} is open source</p>
+          <p class="text-base-content/70">The code is free software under the <a class="link" href="{{ repo_url }}/blob/main/LICENSE.md">AGPL-3.0</a>. Stickers keep their own licences.</p>
+        </div>
+        <p class="flex flex-wrap gap-3">
+          <a class="btn btn-sm btn-pop bg-base-100" href="{{ repo_url }}">Source on GitHub</a>
+          <a class="btn btn-sm btn-pop btn-primary" rel="me" href="{{ social_url }}">Follow {{ social_handle }}</a>
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-x-4 gap-y-2 items-center justify-between">
+        <p class="text-base-content/70">{{ site_name }} · stick it to your home printer</p>
+        <p class="flex flex-wrap gap-x-3 gap-y-1">
+          <a class="link link-hover" href="/about">How it works</a>
+          <a class="link link-hover" href="/about#rules">Content rules</a>
+          <a class="link link-hover" href="/claims">Copyright &amp; reports</a>
+          <span class="text-base-content/50">v{{ version }}</span>
+        </p>
+      </div>
     </div>
   </footer>
   <script src="/static/app.js?v={{ version }}"></script>

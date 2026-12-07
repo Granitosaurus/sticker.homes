@@ -17,7 +17,7 @@ Why things are the way they are. First iteration: 2026-12-06.
   using it is public, or sits in a public, non-hidden home of a non-banned
   owner. A clone of someone's home skips the stickers the cloner can't use (the
   original owner's private ones), so private uploads don't spread by cloning.
-- **Private repo** for now.
+- **Open source, AGPL-3.0** (public repo; license chosen 2026-12-07).
 
 ## Upload safety
 

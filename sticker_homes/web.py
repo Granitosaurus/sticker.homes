@@ -13,7 +13,7 @@ from litestar.middleware.rate_limit import RateLimitConfig
 from litestar.response import Template
 
 from . import db, services
-from .config import SITE_NAME, settings
+from .config import REPO_URL, SITE_NAME, SOCIAL_HANDLE, SOCIAL_URL, settings
 
 
 def client_ip(request: Request) -> str:
@@ -96,6 +96,9 @@ def render(request: Request, template: str, status_code: int = 200, **context: A
         status_code=status_code,
         context={
             "site_name": SITE_NAME,
+            "repo_url": REPO_URL,
+            "social_handle": SOCIAL_HANDLE,
+            "social_url": SOCIAL_URL,
             "base_url": settings.base_url,
             "version": _asset_version(),
             "flashes": flashes,

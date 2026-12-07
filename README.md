@@ -93,3 +93,8 @@ non-admins).
   capped at 500 open.
 
 See `NOTES.md` for the security model, design decisions and follow-ups.
+
+## License
+
+The code is licensed under the [GNU AGPL-3.0](LICENSE.md). Bundled generator art is CC0
+(see `sticker_homes/static/generators/NOTICE.md`); uploaded stickers keep their own licences.

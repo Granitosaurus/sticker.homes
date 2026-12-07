@@ -14,6 +14,10 @@ from . import __version__
 load_dotenv()
 
 SITE_NAME = "sticker.homes"
+REPO_URL = "https://github.com/Granitosaurus/sticker.homes"
+# The official account. Linked with rel="me" so Mastodon can verify the site on its profile.
+SOCIAL_HANDLE = "@stickerhomes@mastodon.art"
+SOCIAL_URL = "https://mastodon.art/@stickerhomes"
 # The only scope we ask a user for: read their public profile. The site never
 # posts, follows or messages as a logged-in user.
 MASTODON_SCOPES = "read:accounts"
