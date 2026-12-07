@@ -51,17 +51,22 @@ def convert(tsx: str) -> str | None:
     return re.sub(r"\s+", " ", s).replace("> <", "><").replace(" />", "/>")
 
 
+MARGIN = 600  # measure on a canvas this much bigger on every side: some parts overflow it
+
+
 def measure(frag: str, transform: str) -> list[int]:
-    """Bounding box [x, y, w, h] of a part in canvas coordinates."""
+    """Bounding box [x, y, w, h] of a part in canvas coordinates (not clipped to the canvas)."""
+    w, h = FULL[0] + 2 * MARGIN, FULL[1] + 2 * MARGIN
     body = frag.replace("{{FILL}}", "#fff").replace("{{STROKE}}", "#000")
     svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {FULL[0]} {FULL[1]}">'
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{-MARGIN} {-MARGIN} {w} {h}">'
         f'<g transform="{transform}">{body}</g></svg>'
     )
-    png = resvg_py.svg_to_bytes(svg_string=svg, width=FULL[0], height=FULL[1])
+    png = resvg_py.svg_to_bytes(svg_string=svg, width=w, height=h)
     box = Image.open(io.BytesIO(bytes(png))).getchannel("A").getbbox()
     assert box, "empty part"
-    return [box[0], box[1], box[2] - box[0], box[3] - box[1]]
+    assert box[0] > 0 and box[1] > 0 and box[2] < w and box[3] < h, "part overflows MARGIN"
+    return [box[0] - MARGIN, box[1] - MARGIN, box[2] - box[0], box[3] - box[1]]
 
 
 def union(boxes: list[list[int]]) -> list[int]:
@@ -69,6 +74,13 @@ def union(boxes: list[list[int]]) -> list[int]:
     y0 = min(b[1] for b in boxes)
     x1 = max(b[0] + b[2] for b in boxes)
     y1 = max(b[1] + b[3] for b in boxes)
+    return [x0, y0, x1 - x0, y1 - y0]
+
+
+def clip(b: list[int]) -> list[int]:
+    """Clip a box to the canvas: the framing most parts fit in, used as the default."""
+    x0, y0 = max(b[0], 0), max(b[1], 0)
+    x1, y1 = min(b[0] + b[2], FULL[0]), min(b[1] + b[3], FULL[1])
     return [x0, y0, x1 - x0, y1 - y0]
 
 
@@ -92,12 +104,12 @@ def main(root: Path) -> None:
                 "label": label,
                 "transform": transform,
                 "fill": any("{{FILL}}" in o["svg"] for o in options),
-                "box": union([o["box"] for o in options]),
+                "box": union([clip(o["box"]) for o in options]),
                 "options": options,
             }
         )
         print(f"{key}: {len(options)} parts, fill={layers[-1]['fill']}")
-    x, y, w, h = union(all_boxes)
+    x, y, w, h = union([clip(b) for b in all_boxes])
     data = {
         "id": "openpeeps",
         "name": "Open Peeps",
@@ -108,6 +120,7 @@ def main(root: Path) -> None:
         "source": "https://www.openpeeps.com/",
         "license": "cc0",
         "tags": "people peep character",
+        # default framing; parts that overflow it widen it (see compose in generate.js)
         "view": [x - PAD, y - PAD, w + 2 * PAD, h + 2 * PAD],
         "layers": layers,
     }

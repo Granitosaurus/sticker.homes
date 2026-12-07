@@ -160,5 +160,7 @@ Why things are the way they are. First iteration: 2026-12-06.
   dedup (identical choices give the same sticker) and credit/licence prefill all behave the same.
 - Not stored: the selection itself, so a generated sticker can't be reopened for editing yet
   (would need a `stickers.generator` JSON column + migration).
+- A few parts overflow the 850x1200 canvas (arms, tall hair), so boxes are measured on a larger canvas
+  and the view widens to the chosen parts (`generators.view_for` / `viewFor` in generate.js).
 - To add a generator: drop a JSON with the same shape in `static/generators/`, no code changes.
 

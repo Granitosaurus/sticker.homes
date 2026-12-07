@@ -20,8 +20,22 @@
   const fill = (frag, layerKey) =>
     frag.replaceAll("{{FILL}}", sel.colors[layerKey] || "#FFFFFF").replaceAll("{{STROKE}}", sel.stroke);
 
-  function compose() {
-    const [x, y, w] = gen.view;
+  // Default view, widened to hold every chosen part (a few poses overflow it).
+  // Keep in step with generators.view_for.
+  function viewFor() {
+    let [x0, y0, w, h] = gen.view, x1 = x0 + w, y1 = y0 + h;
+    for (const L of gen.layers) {
+      const id = sel.parts[L.key];
+      if (!id) continue;
+      const [bx, by, bw, bh] = L.options.find(o => o.id === id).box;
+      x0 = Math.min(x0, bx - 24); y0 = Math.min(y0, by - 24);
+      x1 = Math.max(x1, bx + bw + 24); y1 = Math.max(y1, by + bh + 24);
+    }
+    return [x0, y0, x1 - x0, y1 - y0];
+  }
+
+  function compose(view) {
+    const [x, , w] = view;
     let body = "";
     for (const L of gen.layers) {
       const id = sel.parts[L.key];
@@ -33,12 +47,17 @@
   }
 
   function drawPreview() {
-    preview.setAttribute("viewBox", gen.view.join(" "));
-    preview.innerHTML = compose();
+    const view = viewFor();
+    preview.setAttribute("viewBox", view.join(" "));
+    preview.innerHTML = compose(view);
   }
 
   function thumb(L, o) {
-    const [x, y, w, h] = L.box, pad = 10;
+    // frame on the layer's usual box, widened for parts that overflow it
+    const [lx, ly, lw, lh] = L.box, pad = 10;
+    const x = Math.min(lx, o ? o.box[0] : lx), y = Math.min(ly, o ? o.box[1] : ly);
+    const w = Math.max(lx + lw, o ? o.box[0] + o.box[2] : 0) - x;
+    const h = Math.max(ly + lh, o ? o.box[1] + o.box[3] : 0) - y;
     const s = document.createElementNS(SVG, "svg");
     s.setAttribute("viewBox", `${x - pad} ${y - pad} ${w + 2 * pad} ${h + 2 * pad}`);
     s.setAttribute("class", "w-full h-16");

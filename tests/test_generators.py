@@ -3,7 +3,7 @@ import io
 from conftest import csrf, login_as, logout, make_user
 from PIL import Image
 
-from sticker_homes import generators
+from sticker_homes import generators, storage
 
 SEL = {
     "parts": {
@@ -91,3 +91,19 @@ def test_every_part_renders():
             parts[layer["key"]] = o["id"]
             sel = generators.clean_selection(gen, {"parts": parts})
             assert Image.open(io.BytesIO(generators.render_png(gen, sel))).getbbox(), o["id"]
+
+
+def test_parts_that_overflow_the_canvas_are_not_cropped():
+    gen = generators.get("openpeeps")
+    parts = {k: None for k in SEL["parts"]} | {"body": "Whatever"}
+    sel = generators.clean_selection(gen, {"parts": parts})
+    # "Whatever" sticks out of the 850px canvas on both sides; the view must hold it
+    x, _, w, _ = generators.view_for(gen, sel)
+    assert x < 0 and x + w > 850
+    im = Image.open(io.BytesIO(storage.normalise(generators.render_png(gen, sel)).png))
+    # un-cropped: the trimmed picture is as wide as the part's measured box (render scale 1600/w)
+    bw = gen["layers"][0]["by_id"]["Whatever"]["box"][2]
+    assert abs(im.width - bw * generators.RENDER_WIDTH / w) < 6
+    # and a pose that fits keeps the default view
+    ok = generators.clean_selection(gen, {"parts": {**parts, "body": "Hoodie"}})
+    assert generators.view_for(gen, ok) == gen["view"]
