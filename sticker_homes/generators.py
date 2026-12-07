@@ -24,6 +24,12 @@ from PIL.PngImagePlugin import PngInfo
 
 DIR = Path(__file__).parent / "static" / "generators"
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+LICENSE_URLS = {
+    "cc0": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "cc-by": "https://creativecommons.org/licenses/by/4.0/",
+}
+# classes parts may use in place of style attributes (the browser's copy is in app.css)
+STYLE = "<style>.blend-difference{mix-blend-mode:difference}</style>"
 RENDER_WIDTH = 1600  # px across the full view; the result is trimmed afterwards
 _slots = threading.BoundedSemaphore(2)
 
@@ -66,14 +72,14 @@ def clean_selection(gen: dict, data: object) -> dict:
         key = layer["key"]
         choice = parts_in.get(key)
         if choice in (None, ""):
-            parts[key] = None
+            parts[key] = layer["options"][0]["id"] if layer.get("required") else None
         elif isinstance(choice, str) and choice in layer["by_id"]:
             parts[key] = choice
         else:
             raise GeneratorError(f"Unknown {layer['label'].lower()} option.")
         if layer["fill"]:
             colors[key] = _color(colors_in.get(key), "#FFFFFF")
-    if not any(parts.values()):
+    if not any(parts_in.get(layer["key"]) for layer in gen["layers"]):
         raise GeneratorError("Pick at least one part.")
     return {
         "parts": parts,
@@ -99,6 +105,8 @@ def view_for(gen: dict, sel: dict) -> list[int]:
     x0, y0, w, h = gen["view"]
     x1, y1 = x0 + w, y0 + h
     for layer in gen["layers"]:
+        if "into" in layer:
+            continue
         if pid := sel["parts"].get(layer["key"]):
             bx, by, bw, bh = layer["by_id"][pid]["box"]
             x0, y0 = min(x0, bx - VIEW_PAD), min(y0, by - VIEW_PAD)
@@ -106,22 +114,32 @@ def view_for(gen: dict, sel: dict) -> list[int]:
     return [x0, y0, x1 - x0, y1 - y0]
 
 
+def _fragment(layer: dict, sel: dict) -> str:
+    """The chosen part of one layer, coloured; "" when the layer is off."""
+    pid = sel["parts"].get(layer["key"])
+    if not pid:
+        return ""
+    frag = layer["by_id"][pid]["svg"]
+    colour = sel["colors"].get(layer.get("color_from", layer["key"]), "#FFFFFF")
+    return frag.replace("{{FILL}}", colour).replace("{{STROKE}}", sel["stroke"])
+
+
 def compose_svg(gen: dict, sel: dict) -> str:
     x, y, w, h = view_for(gen, sel)
+    slots = [layer for layer in gen["layers"] if "into" in layer]
     groups = []
     for layer in gen["layers"]:
-        pid = sel["parts"].get(layer["key"])
-        if not pid:
+        if "into" in layer or not (frag := _fragment(layer, sel)):
             continue
-        frag = layer["by_id"][pid]["svg"]
-        frag = frag.replace("{{FILL}}", sel["colors"].get(layer["key"], "#FFFFFF"))
-        frag = frag.replace("{{STROKE}}", sel["stroke"])
+        for slot in slots:
+            if slot["into"] == layer["key"]:
+                frag = frag.replace("{{" + slot["key"] + "}}", _fragment(slot, sel))
         t = layer["transform"]
         groups.append(f'<g transform="{t}">{frag}</g>' if t else frag)
     body = "".join(groups)
     if sel["mirror"]:
         body = f'<g transform="translate({2 * x + w} 0) scale(-1 1)">{body}</g>'
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {w} {h}">{body}</svg>'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {w} {h}">{STYLE}{body}</svg>'
 
 
 def render_png(gen: dict, sel: dict, title: str = "") -> bytes:
@@ -139,7 +157,7 @@ def render_png(gen: dict, sel: dict, title: str = "") -> bytes:
     info = PngInfo()
     info.add_text("Title", title or gen["name"])
     info.add_text("Author", gen["credit"])
-    info.add_text("License", "https://creativecommons.org/publicdomain/zero/1.0/")
+    info.add_text("License", LICENSE_URLS[gen["license"]])
     info.add_text("Source", gen["source"])
     info.add_text("Keywords", gen["tags"])
     out = io.BytesIO()
