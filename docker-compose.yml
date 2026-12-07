@@ -15,7 +15,8 @@ services:
     # uploads decode to a few hundred MB; keep one bad request from starving
     # the host.
     cpus: 6
-    mem_limit: 8g
+    # Each layout worker takes about 3 GB on a sheet with many designs.
+    mem_limit: 14g
 
   cloudflared:
     # Pinned by digest (it holds the tunnel token). Same image as giveaway.quest.
