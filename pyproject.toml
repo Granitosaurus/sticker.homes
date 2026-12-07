@@ -1,6 +1,6 @@
 [project]
 name = "sticker-homes"
-version = "0.1.1"
+version = "0.1.2"
 description = "Build printable, cuttable sticker sheets ('homes') from a personal + public PNG library."
 readme = "README.md"
 requires-python = ">=3.13"
