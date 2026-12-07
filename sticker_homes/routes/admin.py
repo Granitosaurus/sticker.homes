@@ -25,7 +25,7 @@ Form = Annotated[dict[str, str], Body(media_type=RequestEncodingType.URL_ENCODED
 def dashboard(
     request: Request, user: NamedDependency[dict | None], claims: FromQuery[str] = "open"
 ) -> Template:
-    with db.connect() as conn:
+    with db.read() as conn:
         queue = services.review_queue(conn)
         claim_rows = services.list_claims(conn, None if claims == "all" else claims)
         stats = services.stats(conn)

@@ -170,6 +170,10 @@
       el.querySelector(".cart-thumb").onclick = el.querySelector(".txt").onclick = () => openEditor(it);
       el.querySelector(".dup").onclick = () => { state.cart.splice(state.cart.indexOf(it) + 1, 0, {...it, id: uid(), fx: {...it.fx}, border: {...it.border}}); changed(); };
       el.querySelector(".rm").onclick = () => { state.cart.splice(state.cart.indexOf(it), 1); changed(); };
+      // The server refuses previews while it's busy (429): try again shortly.
+      const thumb = el.querySelector(".cart-thumb img");
+      let tries = 0;
+      thumb.onerror = () => { if (++tries <= 5) setTimeout(() => { thumb.src = previewURL(it); }, 1500 * tries); };
       return el;
     }));
   }
@@ -246,7 +250,9 @@
     showInfo();
   }
   function showInfo() {
-    const im = $("edimg"), px = state.limits.preview_px || 450, mm = v => (v * ed.d.size / px).toFixed(0);
+    const im = $("edimg"), px = state.limits.preview_px || 450;
+    const perMM = Math.min(px / ed.d.size, state.limits.preview_max_px_per_mm || Infinity);
+    const mm = v => (v / perMM).toFixed(0);
     $("edinfo").textContent = (im.naturalWidth && im.src ? `Cut size ≈ ${mm(im.naturalWidth)} × ${mm(im.naturalHeight)} mm · ` : "") + ed.info;
   }
   let pvTimer = null;

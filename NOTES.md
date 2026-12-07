@@ -29,7 +29,8 @@ Why things are the way they are. First iteration: 2026-12-06.
   At most two decodes run at once (`_decode_slots`).
 - 64 MP, not 40: dex's own `cat.png` is 48 MP. stork has 31 GB RAM / 8 cores.
 - Images are served only through `/img/<sha>.(png|webp)`, which checks access.
-  Public images get `immutable` caching; private ones get `private, max-age=3600`.
+  Public images are cached for an hour (not `immutable`: takedowns must reach
+  CDN and browser caches); private ones get `private, max-age=3600`.
 - Quotas: per-user count, bytes (re-encoded size), uploads/hour; a site-wide
   free-disk floor refuses *new* images (dedup hits still work).
 - **URL import SSRF defence** (`storage.fetch_url`): http(s) only, ports 80/443
@@ -52,13 +53,15 @@ Why things are the way they are. First iteration: 2026-12-06.
   held by other threads; the child is single-threaded, so it can fork safely.
   The child also gets `RLIMIT_AS` = 6 GB and a 240 s wall-clock timeout.
 - The queue is in sqlite (`exports`), driven by the app's background loop
-  (every 2 s). On startup `running` rows go back to `queued`. **Run exactly one
+  (every 2 s). On startup `running` rows go back to `queued`, unless already
+  tried twice (a build that takes the server down must not loop). **Run exactly one
   uvicorn worker** (`homes serve` forces it): more than one would run two loops
   and could double-claim a job. (`claim_next_export` isn't atomic across
   processes. Make it an `UPDATE ... RETURNING` before ever scaling out.)
 - Live sticker previews (`/api/preview`) run in-process at ~450 px on a cached
   900 px copy of the source, with at most two at once and an in-memory LRU.
-  They need login; the editor debounces slider moves by 180 ms.
+  They need login; the editor debounces slider moves by 180 ms. px/mm is
+  capped (`PREVIEW_MAX_PX_PER_MM`) and renders are budgeted per user (429).
 - `pipeline.py` is the ported sticker-sheet code (ruff-formatted, otherwise
   unchanged apart from `args` → `Options` and errors → `LayoutError`). Keep
   `apply_fx` in step with `editor.js`'s `fxStyle`: the browser preview of
@@ -81,7 +84,15 @@ Why things are the way they are. First iteration: 2026-12-06.
   deprecation warning (the tests run with `-W error::DeprecationWarning`).
   `TestClient.set_session_data({})` *merges*, so it doesn't log out; tests use
   `logout()` (sets `user_id` to None).
-- `request_max_body_size` = (max_upload_mb × 20 files + 1) MB.
+- `request_max_body_size` is 1 MB, raised to (max_upload_mb × 20 files + 1) MB
+  on the two upload routes only.
+- Database: `db.connect()` holds the single write lock for its whole block, so
+  no network, image decoding or rendering inside it; read-only work uses
+  `db.read()`.
+- Requests to other servers go through `outbound.request` (total deadline, byte
+  cap, no compression), never bare `httpx`.
+- A built PDF keeps its images, so visitors only get it while every one is still
+  in the home and usable (`services.export_is_shareable`).
 - Admin routes 404 for non-admins (guard), so the area isn't advertised.
 
 ## Homes, designs and sheets (schema v3)

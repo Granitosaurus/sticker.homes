@@ -22,7 +22,7 @@ def robots() -> Response:
 
 @get("/sitemap.xml", sync_to_thread=True)
 def sitemap() -> Response:
-    with db.connect() as conn:
+    with db.read() as conn:
         homes = services.public_homes(conn, 5000)
     urls = [
         f"<url><loc>{escape(settings.url('/'))}</loc></url>",

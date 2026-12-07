@@ -19,11 +19,14 @@ from ..web import client_ip, flash, render, require_login, write_rate_limit
 Form = Annotated[dict[str, str], Body(media_type=RequestEncodingType.URL_ENCODED)]
 Multipart = Annotated[dict[str, Any], Body(media_type=RequestEncodingType.MULTI_PART)]
 MAX_FILES = 20
+# Uploads: up to MAX_FILES files of max_upload_mb each, plus form fields. Every
+# other route keeps the app's small default.
+UPLOAD_MAX_BODY = (settings.max_upload_mb * MAX_FILES + 1) * 1024 * 1024
 
 
 @get("/", sync_to_thread=True)
 def index(request: Request, user: NamedDependency[dict | None]) -> Template:
-    with db.connect() as conn:
+    with db.read() as conn:
         homes = services.public_homes(conn, 12)
         covers = services.cover_items(conn, [h["id"] for h in homes])
         example = services.homepage_home(conn, settings.homepage_home)
@@ -62,7 +65,7 @@ def open_houses(
 ) -> Template:
     sort = sort if sort in services.OPEN_SORTS else "new"
     page = min(max(page, 1), 500)
-    with db.connect() as conn:
+    with db.read() as conn:
         rows = services.open_houses(conn, sort, HOUSES_PER_PAGE + 1, (page - 1) * HOUSES_PER_PAGE)
         homes = rows[:HOUSES_PER_PAGE]
         covers = services.cover_items(conn, [h["id"] for h in homes])
@@ -93,7 +96,7 @@ def library_page(
     sort: FromQuery[str] = "",
 ) -> Template:
     scope = "mine" if tab == "mine" and user else "public"
-    with db.connect() as conn:
+    with db.read() as conn:
         stickers = services.library(conn, user, scope, q, sort=sort)
         use = services.usage(conn, user) if user else None
         liked = services.liked_sticker_ids(conn, user, [s["id"] for s in stickers])
@@ -156,17 +159,18 @@ def ingest_all(user: dict, files: list[UploadFile], url: str) -> tuple[list[dict
         return [], [f"At most {MAX_FILES} files at once."]
     for f in files:
         try:
-            data = read_upload(f)
+            img = storage.normalise(read_upload(f))
             with db.connect() as conn:
-                s, _ = services.ingest(conn, user, data, f.filename or "sticker")
+                s, _ = services.ingest(conn, user, img, f.filename or "sticker")
             added.append(s)
         except storage.UploadError as exc:
             errors.append(f"{(f.filename or 'file')[:60]}: {exc}")
     if url.strip():
         try:
             data, final = storage.fetch_url(url)
+            img = storage.normalise(data)
             with db.connect() as conn:
-                s, _ = services.ingest(conn, user, data, final, source_url=final)
+                s, _ = services.ingest(conn, user, img, final, source_url=final)
             added.append(s)
         except storage.UploadError as exc:
             errors.append(f"{url.strip()[:80]}: {exc}")
@@ -178,6 +182,7 @@ def ingest_all(user: dict, files: list[UploadFile], url: str) -> tuple[list[dict
     sync_to_thread=True,
     guards=[require_login],
     middleware=write_rate_limit,
+    request_max_body_size=UPLOAD_MAX_BODY,
 )
 def upload(request: Request, user: NamedDependency[dict | None], data: Multipart) -> Redirect:
     url = data.get("url") if isinstance(data.get("url"), str) else ""
@@ -250,7 +255,7 @@ def sticker_delete(
 
 @get("/homes", sync_to_thread=True, guards=[require_login])
 def my_homes(request: Request, user: NamedDependency[dict | None]) -> Template:
-    with db.connect() as conn:
+    with db.read() as conn:
         homes = services.user_homes(conn, user["id"])
         covers = services.cover_items(conn, [h["id"] for h in homes])
     return render(request, "homes.html.jinja", user=user, homes=homes, covers=covers)
@@ -295,7 +300,7 @@ def home_settings(
         return Redirect(services.home_url(home) + "/edit")
     except services.InputError as exc:
         flash(request, str(exc), "error")
-        with db.connect() as conn:
+        with db.read() as conn:
             home = services.get_home(conn, home_id)
         if home and home["owner_id"] == user["id"]:
             return Redirect(services.home_url(home) + "/edit")
@@ -334,7 +339,7 @@ def home_clone(
 
 @get("/user/{acct:str}", sync_to_thread=True)
 def profile(request: Request, user: NamedDependency[dict | None], acct: FromPath[str]) -> Template:
-    with db.connect() as conn:
+    with db.read() as conn:
         owner = services.get_user_by_acct(conn, acct)
         if not owner or owner["banned"]:
             raise NotFoundException()
@@ -347,20 +352,24 @@ def profile(request: Request, user: NamedDependency[dict | None], acct: FromPath
 def home_page(
     request: Request, user: NamedDependency[dict | None], acct: FromPath[str], slug: FromPath[str]
 ) -> Template:
-    with db.connect() as conn:
+    with db.read() as conn:
         home = services.get_home_by_path(conn, acct, slug)
         if not services.can_view_home(home, user):
             raise NotFoundException()
         stickers = [
             s
             for s in services.home_stickers(conn, home["id"])
-            if not s["hidden"] and not s["owner_banned"]
+            if services._sticker_usable_for(s, home["owner_id"])
         ]
         is_owner = bool(user) and user["id"] == home["owner_id"]
         cards = [services.sheet_card(conn, sh) for sh in services.home_sheets(conn, home["id"])]
         liked = bool(services.liked_home_ids(conn, user, [home["id"]]))
-        if not is_owner:  # visitors only see sheets that have a PDF
-            cards = [c for c in cards if c["export"]]
+        if not is_owner:  # visitors only see sheets with a PDF that may be shown
+            cards = [
+                c
+                for c in cards
+                if c["export"] and services.export_is_shareable(conn, c["export"], home)
+            ]
     return render(
         request,
         "home.html.jinja",
@@ -378,7 +387,7 @@ def home_page(
 def home_edit(
     request: Request, user: NamedDependency[dict | None], acct: FromPath[str], slug: FromPath[str]
 ) -> Template:
-    with db.connect() as conn:
+    with db.read() as conn:
         home = services.get_home_by_path(conn, acct, slug)
         if not home or home["owner_id"] != user["id"]:
             raise NotFoundException()
@@ -399,7 +408,7 @@ def sheet_edit(
     slug: FromPath[str],
     sheet_id: FromPath[int],
 ) -> Template:
-    with db.connect() as conn:
+    with db.read() as conn:
         home = services.get_home_by_path(conn, acct, slug)
         if not home or home["owner_id"] != user["id"]:
             raise NotFoundException()

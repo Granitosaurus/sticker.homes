@@ -7,6 +7,8 @@ services:
     environment:
       HOMES_DATA_DIR: /data
       HOMES_VERSION: ${HOMES_VERSION:-}
+      # Only cloudflared, on the network below, may set X-Forwarded-For.
+      HOMES_TRUSTED_PROXIES: 10.89.11.0/24
     volumes:
       - ./data:/data
     expose:
@@ -17,6 +19,16 @@ services:
     cpus: 6
     # Each layout worker takes about 3 GB on a sheet with many designs.
     mem_limit: 14g
+    # This process decodes strangers' images: give it nothing it doesn't need.
+    # /data is the only thing it can keep; /tmp holds uploads in flight.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
 
   cloudflared:
     # Pinned by digest (it holds the tunnel token). Same image as giveaway.quest.
@@ -27,3 +39,13 @@ services:
     env_file: cloudflared.env
     # No depends_on on purpose (podman-compose --requires breaks app recreates;
     # see giveaway.quest's compose file).
+
+networks:
+  default:
+    # Every rootless network shares one namespace, where other apps' containers
+    # can reach each other unless their networks are isolated.
+    driver_opts:
+      isolate: "true"
+    ipam:
+      config:
+        - subnet: 10.89.11.0/24
