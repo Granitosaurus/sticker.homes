@@ -89,7 +89,7 @@ def library_page(
     scope = "mine" if tab == "mine" and user else "public"
     with db.connect() as conn:
         stickers = services.library(conn, user, scope, q, sort=sort)
-        use = services.usage(conn, user["id"]) if user else None
+        use = services.usage(conn, user) if user else None
         liked = services.liked_sticker_ids(conn, user, [s["id"] for s in stickers])
     return render(
         request,

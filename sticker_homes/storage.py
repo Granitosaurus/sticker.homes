@@ -20,7 +20,7 @@ import socket
 import threading
 import warnings
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -54,6 +54,25 @@ class Normalised:
     sha: str
     width: int
     height: int
+    # Whitelisted PNG text chunks the uploader embedded (see EMBED_KEYS). Claims
+    # only: the same trust level as the credit/licence fields of the edit form.
+    meta: dict = field(default_factory=dict, compare=False)
+
+
+# PNG text chunks we read before the re-encode drops them. Fixed keys, short
+# values, never stored verbatim: services.embedded_fields cleans each one.
+EMBED_KEYS = ("Title", "Author", "License", "Source", "Keywords")
+EMBED_MAX = 400
+
+
+def embedded_meta(im: Image.Image) -> dict[str, str]:
+    if im.format != "PNG":
+        return {}
+    return {
+        k: " ".join(v.split())[:EMBED_MAX]
+        for k in EMBED_KEYS
+        if isinstance(v := im.info.get(k), str) and v.strip()
+    }
 
 
 def max_bytes() -> int:
@@ -84,6 +103,8 @@ def _normalise(data: bytes) -> Normalised:
             if im.width * im.height > MAX_PIXELS:
                 raise UploadError("That image has too many pixels (64 MP max).")
             im.seek(0)  # first frame of animations
+            im.load()  # text chunks after the image data are only read now
+            meta = embedded_meta(im)
             im = ImageOps.exif_transpose(im)
             im = im.convert("RGBA")
     except UploadError:
@@ -104,7 +125,7 @@ def _normalise(data: bytes) -> Normalised:
     buf = io.BytesIO()
     im.save(buf, "PNG", compress_level=6)  # no info dict passed: no metadata carried over
     png = buf.getvalue()
-    return Normalised(png, hashlib.sha256(png).hexdigest(), im.width, im.height)
+    return Normalised(png, hashlib.sha256(png).hexdigest(), im.width, im.height, meta)
 
 
 def image_path(sha: str) -> Path:

@@ -135,7 +135,7 @@ def users(limit: int = 100) -> None:
             "SELECT * FROM users ORDER BY last_login_at DESC LIMIT ?", (limit,)
         ).fetchall()
         for u in rows:
-            use = services.usage(conn, u["id"])
+            use = services.usage(conn, u)
             flags = ("A" if u["is_admin"] else "-") + ("B" if u["banned"] else "-")
             print(
                 f"{u['acct']:<40} {flags} stickers={use['stickers']:<4} "

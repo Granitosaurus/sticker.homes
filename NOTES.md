@@ -108,6 +108,13 @@ Why things are the way they are. First iteration: 2026-12-06.
   form routes (`/stickers/<id>/edit` etc.) still exist for no-JS use.
 - Licence (`stickers.license`, keys in `services.LICENSES`) defaults to CC0.
   `arr` (all rights reserved) can't be submitted to the public library.
+- PNG text chunks `Title`, `Author`, `License` (a creativecommons.org URL), `Source` and
+  `Keywords` are read at upload (`storage.embedded_meta`, mapped in
+  `services.embedded_fields`) and fill name/credit/licence/source/tags of a *new* sticker.
+  Everything else is still stripped by the re-encode. They are claims, trusted like the edit
+  form; stickers still start private and go through review. Used to seed open houses (OpenMoji).
+- Admins get `ADMIN_LIMIT_FACTOR` (100x) the sticker count and storage caps and skip the hourly
+  upload cap; the per-IP write rate limit (`HOMES_RATE_LIMIT`) still applies to everyone.
 - Uploads start as soon as files are chosen/dropped, in batches of 5 per request
   (the write rate limit counts requests, not files).
 

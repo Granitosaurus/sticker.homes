@@ -41,6 +41,38 @@ def test_upload_dedup_and_private_visibility(client):
     assert client.get(f"/img/{s['sha']}.png").status_code == 404
 
 
+def test_upload_reads_embedded_png_credit_and_strips_the_rest(client):
+    import io
+
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+
+    login_as(client, make_user())
+    info = PngInfo()
+    info.add_text("Title", "Owl")
+    info.add_text("Author", "Selina Bauder / OpenMoji")
+    info.add_text("License", "https://creativecommons.org/licenses/by-sa/4.0/")
+    info.add_text("Source", "https://openmoji.org/library/emoji-1F989")
+    info.add_text("Keywords", "animal, bird, <b>wise</b>")
+    info.add_text("Comment", "not on the whitelist")
+    buf = io.BytesIO()
+    Image.open(io.BytesIO(png_bytes())).save(buf, "PNG", pnginfo=info)
+    s = upload(client, ("emoji_1F989.png", buf.getvalue()))["added"][0]
+    assert (s["name"], s["credit"], s["license"]) == ("Owl", "Selina Bauder / OpenMoji", "cc-by-sa")
+    assert s["tags"] == "animal bird b wise"
+    assert s["status"] == "private"
+    stored = Image.open(io.BytesIO(client.get(f"/img/{s['sha']}.png").content))
+    assert not stored.info.get("Author") and not stored.info.get("Comment")
+    # unknown licence URLs and junk sources are ignored, not trusted
+    info = PngInfo()
+    info.add_text("License", "https://example.com/my-own-license")
+    info.add_text("Source", "javascript:alert(1)")
+    buf = io.BytesIO()
+    Image.open(io.BytesIO(png_bytes(color=(1, 2, 3, 255)))).save(buf, "PNG", pnginfo=info)
+    s = upload(client, ("plain.png", buf.getvalue()))["added"][0]
+    assert s["license"] == "cc0" and s["credit"] == "" and s["name"] == "plain"
+
+
 def test_upload_rejects_garbage_and_strips_metadata(client):
     alice = make_user()
     login_as(client, alice)
@@ -83,6 +115,16 @@ def test_quota(client, monkeypatch):
     upload(client, ("a.png", png_bytes()))
     r = upload(client, ("b.png", png_bytes(color=(0, 0, 255, 255))))
     assert r["added"] == [] and "limit" in r["errors"][0]
+
+
+def test_admin_limits_are_raised(client, monkeypatch):
+    from sticker_homes.config import settings
+
+    monkeypatch.setattr(settings, "user_max_stickers", 1)
+    monkeypatch.setattr(settings, "uploads_per_hour", 1)
+    login_as(client, make_user(admin=True))
+    r = upload(client, ("a.png", png_bytes()), ("b.png", png_bytes(color=(0, 0, 255, 255))))
+    assert len(r["added"]) == 2 and r["errors"] == []
 
 
 def test_url_fetch_blocks_private_addresses(client):

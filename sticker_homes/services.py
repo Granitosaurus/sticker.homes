@@ -82,17 +82,23 @@ def set_banned(conn: sqlite3.Connection, acct: str, on: bool) -> dict | None:
     return user
 
 
-def usage(conn: sqlite3.Connection, user_id: int) -> dict:
+# Admins seed the public library in bulk, so their caps are this many times the normal ones
+# (and they skip the hourly upload cap). The free-disk floor still applies to everyone.
+ADMIN_LIMIT_FACTOR = 100
+
+
+def usage(conn: sqlite3.Connection, user: dict) -> dict:
+    factor = ADMIN_LIMIT_FACTOR if is_admin(user) else 1
     row = conn.execute(
         """SELECT COUNT(*) AS stickers, COALESCE(SUM(i.bytes), 0) AS bytes
            FROM stickers s JOIN images i ON i.sha = s.image_sha WHERE s.owner_id = ?""",
-        (user_id,),
+        (user["id"],),
     ).fetchone()
     return {
         "stickers": row["stickers"],
         "bytes": row["bytes"],
-        "max_stickers": settings.user_max_stickers,
-        "max_bytes": settings.user_quota_mb * 1024 * 1024,
+        "max_stickers": settings.user_max_stickers * factor,
+        "max_bytes": settings.user_quota_mb * 1024 * 1024 * factor,
     }
 
 
@@ -148,6 +154,39 @@ def clean_text(value: object, limit: int) -> str:
 def clean_tags(value: object) -> str:
     words = re.findall(r"[a-z0-9][a-z0-9-]{0,23}", clean_text(value, 400).lower())
     return " ".join(dict.fromkeys(words))[:TAGS_MAX]
+
+
+# Licence URL prefix (scheme and www stripped) -> key of LICENSES.
+LICENSE_URLS = {
+    "creativecommons.org/publicdomain/zero/": "cc0",
+    "creativecommons.org/licenses/by/": "cc-by",
+    "creativecommons.org/licenses/by-sa/": "cc-by-sa",
+    "creativecommons.org/licenses/by-nc/": "cc-by-nc",
+}
+
+
+def embedded_fields(meta: dict[str, str]) -> dict[str, str]:
+    """Sticker fields from the PNG text chunks of an upload (see storage.EMBED_KEYS).
+
+    Title -> name, Author -> credit, License (a creativecommons.org URL) ->
+    licence key, Source (http/https URL) -> source_url, Keywords -> tags.
+    Anything missing or unrecognised is simply left out.
+    """
+    out: dict[str, str] = {}
+    if name := clean_text(meta.get("Title"), NAME_MAX):
+        out["name"] = name
+    if credit := clean_text(meta.get("Author"), CREDIT_MAX):
+        out["credit"] = credit
+    if tags := clean_tags(meta.get("Keywords")):
+        out["tags"] = tags
+    lic = re.sub(r"^https?://(www\.)?", "", meta.get("License", "").strip().lower())
+    for prefix, key in LICENSE_URLS.items():
+        if lic.startswith(prefix):
+            out["license"] = key
+    src = meta.get("Source", "").strip()
+    if re.match(r"https?://[^\s]+$", src, re.I):
+        out["source_url"] = src[:2048]
+    return out
 
 
 def get_sticker(conn: sqlite3.Connection, sticker_id: int) -> dict | None:
@@ -210,13 +249,13 @@ def add_sticker(
     ).fetchone()
     if existing:
         return existing, False
-    use = usage(conn, user["id"])
+    use = usage(conn, user)
     if use["stickers"] >= use["max_stickers"]:
         raise storage.UploadError(f"You've reached the limit of {use['max_stickers']} stickers.")
     shared = conn.execute("SELECT 1 FROM images WHERE sha = ?", (img.sha,)).fetchone()
     if use["bytes"] + len(img.png) > use["max_bytes"]:
         raise storage.UploadError(
-            f"That would go over your {settings.user_quota_mb} MB storage. "
+            f"That would go over your {use['max_bytes'] // 1024 // 1024} MB storage. "
             "Delete some stickers first."
         )
     hour_ago = db.iso(db.now() - timedelta(hours=1))
@@ -224,7 +263,7 @@ def add_sticker(
         "SELECT COUNT(*) AS n FROM stickers WHERE owner_id = ? AND created_at > ?",
         (user["id"], hour_ago),
     ).fetchone()["n"]
-    if recent >= settings.uploads_per_hour:
+    if recent >= settings.uploads_per_hour and not is_admin(user):
         raise storage.UploadError("That's a lot of uploads in one hour; try again a bit later.")
     if not shared and not storage.disk_has_room():
         raise storage.UploadError("The site is out of storage space right now. Sorry!")
@@ -252,7 +291,25 @@ def ingest(
     source_url: str = "",
 ) -> tuple[dict, bool]:
     img = storage.normalise(data)
-    return add_sticker(conn, user, img, storage.name_from(filename), source_url)
+    fields = embedded_fields(img.meta)
+    sticker, created = add_sticker(
+        conn,
+        user,
+        img,
+        fields.get("name") or storage.name_from(filename),
+        source_url or fields.get("source_url", ""),
+    )
+    if created and {"credit", "tags", "license"} & fields.keys():
+        # New stickers are private, so update_sticker can't trip the shared-sticker rules.
+        sticker = update_sticker(
+            conn,
+            user,
+            sticker["id"],
+            tags=fields.get("tags"),
+            credit=fields.get("credit"),
+            license=fields.get("license"),
+        )
+    return sticker, created
 
 
 def update_sticker(

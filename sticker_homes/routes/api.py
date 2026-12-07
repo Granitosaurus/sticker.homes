@@ -181,7 +181,7 @@ def _home_state(conn, user: dict, home: dict) -> dict:
         },
         "sheets": [_sheet_card_json(conn, home, c) for c in sheets],
         "limits": {"sheets": services.MAX_SHEETS, "stickers": services.MAX_HOME_STICKERS},
-        "usage": services.usage(conn, user["id"]),
+        "usage": services.usage(conn, user),
     }
 
 
