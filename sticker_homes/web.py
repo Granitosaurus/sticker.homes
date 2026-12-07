@@ -26,12 +26,19 @@ def _client_key(request: Request) -> str:
     return f"{request.url.path}:{client_ip(request)}"
 
 
+def _throttled(request: Request) -> bool:
+    """Rate-limit everyone except logged-in admins (who bulk-seed the library)."""
+    return not services.is_admin(current_user(request))
+
+
 # Attach with `middleware=write_rate_limit` on handlers that do outbound
 # requests, store files or create rows for anyone who asks.
 write_rate_limit = (
     [
         RateLimitConfig(
-            rate_limit=("minute", settings.rate_limit), identifier_for_request=_client_key
+            rate_limit=("minute", settings.rate_limit),
+            identifier_for_request=_client_key,
+            check_throttle_handler=_throttled,
         ).middleware
     ]
     if settings.rate_limit > 0

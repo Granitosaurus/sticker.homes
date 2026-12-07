@@ -114,7 +114,8 @@ Why things are the way they are. First iteration: 2026-12-06.
   Everything else is still stripped by the re-encode. They are claims, trusted like the edit
   form; stickers still start private and go through review. Used to seed open houses (OpenMoji).
 - Admins get `ADMIN_LIMIT_FACTOR` (100x) the sticker count and storage caps and skip the hourly
-  upload cap; the per-IP write rate limit (`HOMES_RATE_LIMIT`) still applies to everyone.
+  upload cap, and are exempt from the per-IP write rate limit (`web._throttled`); everyone else is
+  limited by `HOMES_RATE_LIMIT`.
 - Uploads start as soon as files are chosen/dropped, in batches of 5 per request
   (the write rate limit counts requests, not files).
 

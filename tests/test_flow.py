@@ -321,6 +321,22 @@ def test_home_designs_sheets_export_and_public_page(client):
     assert client.get(f"/api/sheets/{sheet_id}").json()["items"] == []
 
 
+def test_rate_limit_skips_admins_only(client, monkeypatch):
+    from sticker_homes import web
+
+    monkeypatch.setattr(web, "current_user", lambda _request: None)
+    assert web._throttled(None) is True
+    monkeypatch.setattr(web, "current_user", lambda _request: make_user("u@example.social"))
+    assert web._throttled(None) is True
+    monkeypatch.setattr(
+        web, "current_user", lambda _request: make_user("a@example.social", admin=True)
+    )
+    assert web._throttled(None) is False
+    banned = {**make_user("b@example.social", admin=True), "banned": 1}
+    monkeypatch.setattr(web, "current_user", lambda _request: banned)
+    assert web._throttled(None) is True
+
+
 def test_claims_form_and_rate_limit(client):
     form = {
         "kind": "copyright",
