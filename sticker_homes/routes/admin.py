@@ -6,6 +6,7 @@ database with `homes admin grant user@instance`.
 
 from __future__ import annotations
 
+import re
 from typing import Annotated
 
 from litestar import Request, Router, get, post
@@ -38,6 +39,22 @@ def dashboard(
         stats=stats,
         licenses=services.LICENSES,
     )
+
+
+@post("/review", sync_to_thread=True)
+def review_bulk(request: Request, user: NamedDependency[dict | None], data: Form) -> Redirect:
+    """The queue's ticked cards, each sent as a `sticker_<id>` field."""
+    decision = data.get("decision")
+    ids = [int(m[1]) for k in data if (m := re.fullmatch(r"sticker_(\d{1,18})", k))]
+    if decision not in ("approve", "reject") or not ids:
+        flash(request, "Select at least one sticker first.", "error")
+        return Redirect("/admin")
+    with db.connect() as conn:
+        done = services.review_pending(conn, user, ids, decision == "approve", data.get("note", ""))
+    word = "approved" if decision == "approve" else "rejected"
+    skipped = f" {len(ids) - done} no longer waiting, skipped." if done < len(ids) else ""
+    flash(request, f"{done} sticker{'' if done == 1 else 's'} {word}.{skipped}", "success")
+    return Redirect("/admin")
 
 
 @post("/stickers/{sticker_id:int}/review", sync_to_thread=True)
@@ -102,5 +119,5 @@ def claim_update(
 router = Router(
     path="/admin",
     guards=[require_admin],
-    route_handlers=[dashboard, review, sticker_action, home_action, claim_update],
+    route_handlers=[dashboard, review_bulk, review, sticker_action, home_action, claim_update],
 )

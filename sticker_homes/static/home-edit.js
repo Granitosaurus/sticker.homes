@@ -54,6 +54,14 @@
       : pub ? (state.pub.busy ? "Searching…" : state.pub.q ? `Nothing in the public library matches “${state.pub.q}”.` : "The public library is empty so far.")
       : (state.lib.mine.length ? "Nothing matches." : "No stickers yet: use + Upload.");
     $("more").classList.toggle("hidden", !(pub && state.pub.more));
+    // "Select all" covers every match, including public results not loaded yet
+    const fresh = list.filter(s => !have.has(s.id) && !s.hidden);
+    const all = $("selectall");
+    all.classList.toggle("hidden", !(fresh.length || (pub && state.pub.more)));
+    all.disabled = state.adding || (pub && state.pub.busy);
+    all.textContent = state.adding ? "Adding…"
+      : pub && state.pub.more ? "Select all matching"
+      : `Select all (${fresh.length})`;
     $("grid").replaceChildren(...list.map(s => {
       const on = have.has(s.id);
       const el = document.createElement("div");
@@ -84,6 +92,38 @@
     else { p.items = append ? p.items.concat(d.stickers) : d.stickers; p.more = d.more; }
     paintGrid();
   }
+
+  // Every sticker matching the current search. The public library is paged, so
+  // keep fetching until there are `want` new ones or no more results.
+  async function matching(want) {
+    const have = inHome();
+    const fresh = list => list.filter(s => !have.has(s.id) && !s.hidden).map(s => s.id);
+    if (state.scope !== "public") return {ids: fresh(currentList())};
+    const {q, items} = state.pub;
+    let all = items, more = state.pub.more;
+    while (more && fresh(all).length <= want) {
+      const d = await api("GET", `/api/library?q=${encodeURIComponent(q)}&offset=${all.length}&limit=100`);
+      if (d.error) return {error: d.error};
+      all = all.concat(d.stickers); more = d.more;
+    }
+    return {ids: [...new Set(fresh(all))], more};
+  }
+  $("selectall").onclick = async () => {
+    if (state.adding) return;
+    state.adding = true; paintGrid();
+    $("addmsg").textContent = "";
+    const room = (state.limits.stickers || 300) - state.stickers.length;
+    const {ids, more, error} = await matching(room);
+    if (error) $("addmsg").textContent = error;
+    else {
+      if (ids.length) await change({add: ids.slice(0, Math.max(room, 0))});
+      if (ids.length > room) {
+        const left = more ? "the rest" : `${ids.length - Math.max(room, 0)}`;
+        $("addmsg").textContent = `A home holds at most ${state.limits.stickers || 300} stickers: ${left} did not fit.`;
+      }
+    }
+    state.adding = false; paintGrid();
+  };
 
   // ---- the home's designs
   function paintMembers() {
@@ -169,6 +209,7 @@
   function syncTabs() { for (const b of document.querySelectorAll("[data-scope]")) b.classList.toggle("tab-active", b.dataset.scope === state.scope); }
   function setScope(scope) {
     state.scope = scope; syncTabs();
+    $("addmsg").textContent = "";
     const pub = scope === "public";
     $("q").placeholder = pub ? "Search the public library…" : "Filter your stickers…";
     $("q").value = pub ? state.pub.q : "";
@@ -177,11 +218,12 @@
   }
   for (const b of document.querySelectorAll("[data-scope]")) b.onclick = () => setScope(b.dataset.scope);
   // My stickers filters as you type; the public library only searches on submit
-  $("q").oninput = () => { if (state.scope === "mine") paintGrid(); };
+  $("q").oninput = () => { $("addmsg").textContent = ""; if (state.scope === "mine") paintGrid(); };
   $("searchform").onsubmit = e => {
     e.preventDefault();
     if (state.scope !== "public") return;
     state.pub.q = $("q").value.trim().slice(0, 60);
+    $("addmsg").textContent = "";
     searchPublic();
   };
   $("more").onclick = () => searchPublic(true);

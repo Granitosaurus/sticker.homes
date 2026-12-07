@@ -11,9 +11,21 @@
 <section class="mb-10">
   <h2 class="font-display text-2xl mb-3">Library review queue</h2>
   {% if queue %}
+  <!-- Card checkboxes join this form through their form= attribute. -->
+  <form id="bulkreview" method="post" action="/admin/review" class="panel p-3 mb-4 flex flex-wrap gap-2 items-center">
+    {{ csrf_input | safe }}
+    <input type="search" id="queuefilter" class="input input-sm flex-1 min-w-48" placeholder="Filter by name, tags, credit, uploader, source…" aria-label="Filter the review queue" autocomplete="off" />
+    <label class="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" id="queueall" class="checkbox checkbox-sm" /> Select all</label>
+    <span id="queuecount" class="text-xs text-base-content/60" role="status"></span>
+    <input name="note" maxlength="300" class="input input-sm flex-1 min-w-48" placeholder="Note for rejected uploads" />
+    <button name="decision" value="approve" class="btn btn-sm btn-success">Approve selected</button>
+    <button name="decision" value="reject" class="btn btn-sm btn-error btn-outline">Reject selected</button>
+  </form>
+  <p id="queueempty" class="text-base-content/70 hidden">Nothing matches.</p>
   <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
     {% for s in queue %}
-    <div class="panel p-4 space-y-2">
+    <div class="panel p-4 space-y-2" data-review="{{ [s.name, s.tags, s.credit, '@' ~ s.owner_acct, s.source_url] | join(' ') | lower }}">
+      <label class="flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" form="bulkreview" name="sticker_{{ s.id }}" class="checkbox checkbox-sm" aria-label="Select {{ s.name }}" /> Select</label>
       <a href="/img/{{ s.image_sha }}.png" target="_blank" rel="noopener" class="checker rounded-xl block relative h-44">
         <img class="die-cut absolute inset-3 w-[calc(100%-1.5rem)] h-[calc(100%-1.5rem)] object-contain" src="/img/{{ s.image_sha }}.webp" alt="" /></a>
       <div class="font-semibold truncate">{{ s.name }}</div>
@@ -73,3 +85,4 @@
   {% else %}<p class="text-base-content/70">No {{ claims_filter if claims_filter != 'all' else '' }} claims.</p>{% endfor %}
 </section>
 {% endblock %}
+{% block scripts %}<script src="/static/admin.js?v={{ version }}"></script>{% endblock %}

@@ -50,7 +50,11 @@
         <input type="search" id="q" class="input input-sm flex-1" placeholder="Filter your stickers…" aria-label="Search" autocomplete="off" />
         <button class="btn btn-sm hidden" id="searchbtn">Search</button>
       </form>
-      <p class="text-xs text-base-content/60 mb-3">Click a sticker to put it in this home, click again to take it out. <span id="uploadstatus" role="status"></span></p>
+      <div class="flex flex-wrap gap-2 items-center mb-3">
+        <p class="text-xs text-base-content/60 flex-1 min-w-48">Click a sticker to put it in this home, click again to take it out. <span id="uploadstatus" role="status"></span></p>
+        <button type="button" class="btn btn-xs hidden" id="selectall">Select all</button>
+      </div>
+      <div id="addmsg" class="text-sm text-warning mb-2" role="status"></div>
       <div id="libnote" class="text-sm text-base-content/60 mb-2"></div>
       <div id="grid" class="lib-grid"></div>
       <div class="text-center mt-3"><button class="btn btn-sm hidden" id="more">Load more</button></div>

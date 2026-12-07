@@ -547,6 +547,19 @@ def review(
     return get_sticker(conn, s["id"])
 
 
+def review_pending(
+    conn: sqlite3.Connection, admin: dict | None, ids: list[int], approve: bool, note: str = ""
+) -> int:
+    """Review several at once. One withdrawn or decided meanwhile is left alone."""
+    done = 0
+    for sid in dict.fromkeys(ids):
+        s = get_sticker(conn, sid)
+        if s and s["status"] == "pending":
+            review(conn, admin, sid, approve, note if not approve else "")
+            done += 1
+    return done
+
+
 def set_sticker_hidden(conn: sqlite3.Connection, sticker_id: int, hidden: bool) -> dict | None:
     conn.execute("UPDATE stickers SET hidden = ? WHERE id = ?", (int(hidden), sticker_id))
     return get_sticker(conn, sticker_id)

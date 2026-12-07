@@ -175,6 +175,37 @@ def test_library_review_flow(client):
     assert client.get(f"/img/{s['sha']}.png").status_code == 200
 
 
+def test_bulk_review(client):
+    alice, admin = make_user(), make_user("root@example.social", admin=True)
+    login_as(client, alice)
+    ids = [
+        upload(client, (f"{c[0]}.png", png_bytes(color=(c[0], 9, 9, 255))))["added"][0]["id"]
+        for c in [(10,), (20,), (30,), (40,)]
+    ]
+    with db.connect() as conn:
+        for sid in ids[:3]:  # the last one stays private
+            services.submit_sticker(conn, alice, sid)
+
+    def status():
+        with db.connect() as conn:
+            return [services.get_sticker(conn, i)["status"] for i in ids]
+
+    def post(decision, picked, **extra):
+        data = {"_csrf_token": csrf(client, "/admin"), "decision": decision, **extra}
+        data.update({f"sticker_{i}": "on" for i in picked})
+        return client.post("/admin/review", data=data)
+
+    assert client.post("/admin/review", data={"_csrf_token": csrf(client)}).status_code == 404
+    login_as(client, admin)
+    assert 'data-review="' in client.get("/admin").text
+    post("approve", [ids[0], ids[1], ids[3]], note="unused")
+    assert status() == ["public", "public", "pending", "private"]
+    post("reject", [ids[0], ids[2]], note="blurry")
+    assert status() == ["public", "public", "rejected", "private"]
+    with db.connect() as conn:
+        assert services.get_sticker(conn, ids[2])["review_note"] == "blurry"
+
+
 def make_home(client, title="Favourite stickers"):
     token = csrf(client, "/homes")
     r = client.post(
