@@ -13,6 +13,7 @@ argparse. Keep the numeric code in sync with sticker-sheet when either changes:
 the browser preview's CSS filters must match `apply_fx` exactly.
 """
 
+import heapq
 import math
 import os
 from collections.abc import Callable
@@ -516,7 +517,7 @@ def prepare(spec: Spec, opts: Options, img: Image.Image | None = None) -> Sticke
 # regular lattice that free rotation misses.
 
 import multiprocessing
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 from scipy import fft as sfft
 
@@ -607,6 +608,7 @@ class Nester:
         self.pages: list[Page] = []
         self._kernels = {}
         self._uniq = {}
+        self._spots = {}  # (page, sticker, angle) -> (score, y, x), or None: doesn't fit
 
     def variants(self, i):
         """Variants of sticker i at this strategy's angles, minus duplicate footprints."""
@@ -629,27 +631,49 @@ class Nester:
             )
         return self._kernels[k]
 
+    # A page only ever gets fuller, so a spot found earlier stays the best one
+    # while it is still free, its score is otherwise an upper bound, and "doesn't
+    # fit" stays true. That saves most of the correlations.
+
+    def search(self, page: Page, i, v: Variant):
+        """Correlate to find v's best legal (score, y, x) on `page`, and remember it."""
+        H, W = page.occ.shape
+        h, w = v.cells.shape
+        spot = None
+        if h <= H and w <= W:
+            # 'valid' region of the full correlation starts at (h-1, w-1).
+            corr = sfft.irfft2(page.spectrum() * self.kernel(i, v), self.ctx["fshape"])
+            ys, xs = np.nonzero(corr[h - 1 : H, w - 1 : W] < 0.5)
+            if len(ys):
+                if self.gravity == "up":
+                    score = -(ys + h) / H - 0.25 * (xs + w) / W
+                else:
+                    score = -(xs + w) / W - 0.25 * (ys + h) / H
+                j = score.argmax()
+                spot = (score[j], int(ys[j]), int(xs[j]))
+        self._spots[page, i, v.angle] = spot
+        return spot
+
+    @staticmethod
+    def is_free(page: Page, v: Variant, spot) -> bool:
+        _, y, x = spot
+        h, w = v.cells.shape
+        return not page.occ[y : y + h, x : x + w][v.cells].any()
+
+    def spot(self, page: Page, i, v: Variant):
+        """v's current best (score, y, x) on `page`, or None."""
+        known = self._spots.get((page, i, v.angle), False)
+        if known is None or (known and self.is_free(page, v, known)):
+            return known
+        return self.search(page, i, v)
+
     def best_spot(self, page: Page, i):
         """(score, variant, y, x) of the best legal spot on `page`, or None."""
-        H, W = page.occ.shape
-        F = page.spectrum()
         best = None
         for v in self.variants(i):
-            h, w = v.cells.shape
-            if h > H or w > W:
-                continue
-            # 'valid' region of the full correlation starts at (h-1, w-1).
-            hits = sfft.irfft2(F * self.kernel(i, v), self.ctx["fshape"])[h - 1 : H, w - 1 : W]
-            ys, xs = np.nonzero(hits < 0.5)
-            if len(ys) == 0:
-                continue
-            if self.gravity == "up":
-                score = -(ys + h) / H - 0.25 * (xs + w) / W
-            else:
-                score = -(xs + w) / W - 0.25 * (ys + h) / H
-            j = score.argmax()
-            if best is None or score[j] > best[0]:
-                best = (score[j], v, int(ys[j]), int(xs[j]))
+            s = self.spot(page, i, v)
+            if s and (best is None or s[0] > best[0]):
+                best = (s[0], v, s[1], s[2])
         return best
 
     def commit(self, page: Page, i, spot):
@@ -670,20 +694,39 @@ class Nester:
         self.commit(self.pages[-1], i, spot)
 
     def fill(self, counts):
-        """Top up the last page: each round, place whichever sticker sits best."""
-        pool = list(range(len(self.ctx["variants"])))
+        """Top up the last page: each time, place whichever sticker sits best.
+
+        Candidates wait in a queue ordered by their last known score, nudged
+        toward the design with the fewest copies. Neither part can go up, so only
+        the candidate at the front ever needs to be brought up to date.
+        """
         pg = self.pages[-1]
-        while pool:
-            spots = [(self.best_spot(pg, i), i) for i in pool]
-            pool = [i for sp, i in spots if sp]  # what doesn't fit now never will
-            if not pool:
-                break
-            # Best spot wins, nudged toward the design with the fewest copies.
-            sp, i = max(
-                ((sp, i) for sp, i in spots if sp), key=lambda t: t[0][0] - 0.02 * counts[t[1]]
-            )
-            self.commit(pg, i, sp)
-            counts[i] += 1
+        queue = []
+
+        def push(i, k, v, spot):
+            # (i, k) breaks ties: earliest design, then earliest angle.
+            heapq.heappush(queue, (0.02 * counts[i] - spot[0], i, k, counts[i], v))
+
+        for i in range(len(self.ctx["variants"])):
+            for k, v in enumerate(self.variants(i)):
+                known = self._spots.get((pg, i, v.angle), False)
+                if known is False:
+                    known = self.search(pg, i, v)
+                if known:
+                    push(i, k, v, known)
+        while queue:
+            _, i, k, count, v = heapq.heappop(queue)
+            spot = self._spots[pg, i, v.angle]
+            if not self.is_free(pg, v, spot):
+                spot = self.search(pg, i, v)
+                if spot:
+                    push(i, k, v, spot)
+            elif count != counts[i]:
+                push(i, k, v, spot)
+            else:
+                self.commit(pg, i, (spot[0], v, spot[1], spot[2]))
+                counts[i] += 1
+                push(i, k, v, spot)  # taken now, but still an upper bound
 
 
 _CTX = None  # set before forking workers, so they inherit it without pickling
@@ -806,7 +849,6 @@ def paste_clipped(sheet, im, x, y):
 
 def build(specs: list[Spec], opts: Options, out: Path):
     """Prepare, nest and render. Returns (pages, pngs)."""
-    stickers = []
     for sp in specs:
         bits = ", ".join(
             filter(
@@ -818,7 +860,10 @@ def build(specs: list[Spec], opts: Options, out: Path):
             )
         )
         log(f"{sp.name}: {sp.size_mm:g} mm x{sp.count}" + (f"  [{bits}]" if bits else ""))
-        stickers.append((prepare(sp, opts), sp.count))
+    # Threads, joined before nest() forks. numpy, scipy and Pillow mostly let go
+    # of the GIL, so this about halves the time.
+    with ThreadPoolExecutor(max(1, min(os.cpu_count() or 1, opts.workers))) as ex:
+        stickers = list(ex.map(lambda sp: (prepare(sp, opts), sp.count), specs))
     pages = nest(stickers, opts)
     pngs = render(pages, opts, out)
     log(f"wrote {len(pages)} page{'s' * (len(pages) > 1)}")
