@@ -91,8 +91,23 @@ def _color(value: object, default: str) -> str:
     return value.upper()
 
 
+VIEW_PAD = 24
+
+
+def view_for(gen: dict, sel: dict) -> list[int]:
+    """The default view, widened to hold every chosen part (a few poses overflow it)."""
+    x0, y0, w, h = gen["view"]
+    x1, y1 = x0 + w, y0 + h
+    for layer in gen["layers"]:
+        if pid := sel["parts"].get(layer["key"]):
+            bx, by, bw, bh = layer["by_id"][pid]["box"]
+            x0, y0 = min(x0, bx - VIEW_PAD), min(y0, by - VIEW_PAD)
+            x1, y1 = max(x1, bx + bw + VIEW_PAD), max(y1, by + bh + VIEW_PAD)
+    return [x0, y0, x1 - x0, y1 - y0]
+
+
 def compose_svg(gen: dict, sel: dict) -> str:
-    x, y, w, h = gen["view"]
+    x, y, w, h = view_for(gen, sel)
     groups = []
     for layer in gen["layers"]:
         pid = sel["parts"].get(layer["key"])
