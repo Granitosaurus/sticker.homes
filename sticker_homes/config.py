@@ -34,6 +34,8 @@ class Settings:
     min_free_gb: float = 2.0
     render_workers: int = 4
     contact_email: str = ""
+    # URL or path of the public home the front page shows off; empty = most liked.
+    homepage_home: str = ""
     version: str = __version__
 
     @property
@@ -98,6 +100,7 @@ def load_settings() -> Settings:
         min_free_gb=float(os.environ.get("HOMES_MIN_FREE_GB", "") or 2),
         render_workers=_int("HOMES_RENDER_WORKERS", 4),
         contact_email=os.environ.get("HOMES_CONTACT_EMAIL", "").strip(),
+        homepage_home=os.environ.get("HOMES_HOMEPAGE_HOME", "").strip(),
         version=os.environ.get("HOMES_VERSION", "").strip() or __version__,
     )
 

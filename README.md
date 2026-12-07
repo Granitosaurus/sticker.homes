@@ -46,6 +46,7 @@ Mastodon redirects back to `HOMES_BASE_URL/auth/callback`, so log in through
 | `HOMES_MIN_FREE_GB` | `2` | Refuse new images below this much free disk (site-wide) |
 | `HOMES_RENDER_WORKERS` | `4` | Processes the layout step may use per export |
 | `HOMES_CONTACT_EMAIL` | empty | Shown on `/claims` as an alternative channel |
+| `HOMES_HOMEPAGE_HOME` | empty | URL or `/user/<acct>/home/<slug>` of the public home shown on the front page; if unset or not public, the most liked home |
 
 ## Admin CLI
 

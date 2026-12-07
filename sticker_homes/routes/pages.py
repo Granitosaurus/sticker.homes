@@ -26,13 +26,17 @@ def index(request: Request, user: NamedDependency[dict | None]) -> Template:
     with db.connect() as conn:
         homes = services.public_homes(conn, 12)
         covers = services.cover_items(conn, [h["id"] for h in homes])
-        stickers = services.library(conn, None, "public", limit=24)
+        example = services.homepage_home(conn, settings.homepage_home)
+        stickers = []
+        if example:
+            stickers = services.cover_items(conn, [example["id"]], 16).get(example["id"], [])
     return render(
         request,
         "index.html.jinja",
         user=user,
         homes=homes,
         covers=covers,
+        example=example,
         stickers=stickers,
     )
 

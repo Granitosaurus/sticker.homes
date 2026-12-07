@@ -20,24 +20,26 @@
     </div>
   </div>
   <div class="relative">
+    {% if example and stickers %}
+    {{ house(example, {example.id: stickers[:8]}, big=true) }}
+    <p class="text-sm mt-2 text-center text-base-content/70">an example home by <a class="link" href="/user/{{ example.owner_acct }}">@{{ example.owner_acct }}</a></p>
+    {% else %}
     <div class="house big home-theme-candy">
       <div class="roof"><span class="chimney"></span></div>
       <div class="walls">
         <div class="collage tilt min-h-56">
-          {% for s in stickers[:8] %}<img class="die-cut" src="/img/{{ s.image_sha }}.webp" alt="{{ s.name }}" />
-          {% else %}
           {% for c in ['oklch(70% .18 30)', 'oklch(80% .15 90)', 'oklch(68% .12 190)', 'oklch(65% .15 300)', 'oklch(72% .16 145)', 'oklch(75% .14 350)'] %}
           <svg class="die-cut w-20 h-20" viewBox="0 0 100 100"><path fill="{{ c }}" d="M50 6l12 26 28 4-20 20 5 28-25-13-25 13 5-28L10 36l28-4z"/></svg>
-          {% endfor %}
           {% endfor %}
         </div>
         <div class="plate">🏡 your stickers live here</div>
       </div>
     </div>
+    {% endif %}
   </div>
 </section>
 
-{# One sticker picture: a public sticker if there are any, else a coloured star. #}
+{# One sticker picture: from the example home if there is one, else a coloured star. #}
 {% macro pic(i, cls='') -%}
 {% set colors = ['oklch(70% .18 30)', 'oklch(80% .15 90)', 'oklch(68% .12 190)', 'oklch(65% .15 300)', 'oklch(72% .16 145)', 'oklch(75% .14 350)'] %}
 {% if stickers %}{% set s = stickers[i % stickers|length] %}<img class="{{ cls }}" src="/img/{{ s.image_sha }}.webp" alt="" loading="lazy" />

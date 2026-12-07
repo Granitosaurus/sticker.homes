@@ -9,6 +9,7 @@ import re
 import shutil
 import sqlite3
 from datetime import timedelta
+from urllib.parse import unquote
 
 from . import db, generators, mastodon, pipeline, storage
 from .config import settings
@@ -830,6 +831,18 @@ def open_houses(
                ORDER BY {order} LIMIT ? OFFSET ?""",
         (limit, max(offset, 0)),
     ).fetchall()
+
+
+def homepage_home(conn: sqlite3.Connection, ref: str = "") -> dict | None:
+    """The home the front page shows off: `ref` (a home's URL or path) if it names a public,
+    non-empty home, else the most liked one."""
+    m = re.search(r"/user/([^/]+)/home/([^/?#]+)/?$", unquote(ref))
+    if m:
+        home = get_home_by_path(conn, m[1], m[2])
+        # no user: the front page must not show a private home to anyone
+        if can_view_home(home, None) and home["sticker_count"]:
+            return home
+    return next(iter(open_houses(conn, "liked", 1)), None)
 
 
 def liked_home_ids(conn: sqlite3.Connection, user: dict | None, home_ids: list[int]) -> set[int]:

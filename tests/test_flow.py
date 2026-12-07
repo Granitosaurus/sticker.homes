@@ -5,6 +5,7 @@ import pytest
 from conftest import csrf, login_as, logout, make_user, png_bytes, upload
 
 from sticker_homes import db, render, services, storage
+from sticker_homes.config import settings
 
 
 def test_login_revokes_token_and_creates_user(client, fake):
@@ -655,3 +656,38 @@ def test_review_fixes(client, monkeypatch):
         follow_redirects=False,
     )
     assert r.headers.get("location", "/homes") == "/homes"
+
+
+def test_homepage_home(client, monkeypatch):
+    alice = make_user()
+    login_as(client, alice)
+    cat = upload(client, ("cat.png", png_bytes()))["added"][0]
+    dog = upload(client, ("dog.png", png_bytes((20, 90, 200, 255))))["added"][0]
+    fan = make_user("bob@example.social")
+    with db.connect() as conn:
+        ids = []
+        for title, sticker, public in (
+            ("Loved", cat, True),
+            ("Picked", dog, True),
+            ("Secret", dog, False),
+        ):
+            home = services.create_home(conn, alice, title)
+            services.add_home_stickers(conn, alice, home["id"], [sticker["id"]])
+            conn.execute("UPDATE homes SET is_public = ? WHERE id = ?", (public, home["id"]))
+            ids.append(home["id"])
+        services.set_home_like(conn, fan, ids[0], True)
+
+        def shown(ref):
+            return services.homepage_home(conn, ref)["title"]
+
+        assert shown("") == "Loved"
+        path = "/user/alice@example.social/home/picked"
+        assert shown(path) == "Picked"
+        assert shown("https://sticker.homes/user/alice%40example.social/home/picked/") == "Picked"
+        for bad in ("/user/alice@example.social/home/secret", "/user/x/home/y", "nonsense"):
+            assert shown(bad) == "Loved"
+
+    logout(client)
+    monkeypatch.setattr(settings, "homepage_home", path)
+    hero = client.get("/").text.split("From a pile of PNGs")[0]
+    assert dog["sha"] in hero and cat["sha"] not in hero and path in hero
