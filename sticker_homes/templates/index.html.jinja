@@ -86,6 +86,9 @@
   <div class="panel p-5 flex flex-col">
     <div class="w-10 h-10 rounded-full bg-accent border-2 border-base-content grid place-items-center font-display text-xl">3</div>
     <h3 class="font-display text-2xl mt-3">Print &amp; cut</h3>
+    {% if sheet %}
+    <a class="block my-4 mx-auto w-52" href="{{ home_url(example) }}"><img class="sheet-page" src="/exports/{{ sheet.id }}/p1.jpg" alt="A printable sheet from {{ example.title }}" loading="lazy" /></a>
+    {% else %}
     <div class="my-4 mx-auto w-44 aspect-[210/297] bg-white border-2 border-base-content shadow-md rounded-sm p-3 grid grid-cols-3 content-start gap-2 relative" role="img" aria-label="Example A4 sheet of stickers">
       {% for i in range(12) %}<div class="grid place-items-center {{ 'col-span-2 row-span-2' if i in [0, 7] else '' }}">{{ pic(i + 3, 'outlined w-full max-h-16 object-contain') }}</div>{% endfor %}
       <span class="absolute left-1 top-1 w-2 h-2 border-l-2 border-t-2 border-base-content" aria-hidden="true"></span>
@@ -93,6 +96,7 @@
       <span class="absolute left-1 bottom-1 w-2 h-2 border-l-2 border-b-2 border-base-content" aria-hidden="true"></span>
       <span class="absolute right-1 bottom-1 w-2 h-2 border-r-2 border-b-2 border-base-content" aria-hidden="true"></span>
     </div>
+    {% endif %}
     <ul class="text-base-content/80 space-y-1.5 text-sm list-disc pl-4 marker:text-primary">
       <li>Stickers are <strong>nested by their real shape</strong> across A4 pages to waste less paper.</li>
       <li>Download the <strong>PDF</strong> and print at 100%.</li>

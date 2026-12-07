@@ -337,7 +337,11 @@ def test_home_designs_sheets_export_and_public_page(client):
     assert page.status_code == 200 and "Download PDF" in page.text and "Sheet 1" in page.text
     assert client.get(f"/img/{s['sha']}.webp").status_code == 200
     assert client.get(e["pdf"]).status_code == 200
-    assert "Favourite stickers" in client.get("/").text
+    front = client.get("/").text
+    assert "Favourite stickers" in front
+    # step 3 shows the featured home's real sheet, which anonymous visitors can load
+    assert f"/exports/{e['id']}/p1.jpg" in front
+    assert client.get(f"/exports/{e['id']}/p1.jpg").status_code == 200
 
     # cloning copies designs and sheets but skips alice's private stickers
     login_as(client, bob)

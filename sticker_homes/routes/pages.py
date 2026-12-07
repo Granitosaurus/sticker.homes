@@ -27,9 +27,10 @@ def index(request: Request, user: NamedDependency[dict | None]) -> Template:
         homes = services.public_homes(conn, 12)
         covers = services.cover_items(conn, [h["id"] for h in homes])
         example = services.homepage_home(conn, settings.homepage_home)
-        stickers = []
+        stickers, sheet = [], None
         if example:
             stickers = services.cover_items(conn, [example["id"]], 16).get(example["id"], [])
+            sheet = services.first_built_export(conn, example["id"])
     return render(
         request,
         "index.html.jinja",
@@ -38,6 +39,7 @@ def index(request: Request, user: NamedDependency[dict | None]) -> Template:
         covers=covers,
         example=example,
         stickers=stickers,
+        sheet=sheet,
     )
 
 

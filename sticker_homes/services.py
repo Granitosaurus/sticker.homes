@@ -845,6 +845,12 @@ def homepage_home(conn: sqlite3.Connection, ref: str = "") -> dict | None:
     return next(iter(open_houses(conn, "liked", 1)), None)
 
 
+def first_built_export(conn: sqlite3.Connection, home_id: int) -> dict | None:
+    """The newest PDF of the home's first sheet that has one."""
+    exports = (newest_done_export(conn, sh["id"]) for sh in home_sheets(conn, home_id))
+    return next((e for e in exports if e), None)
+
+
 def liked_home_ids(conn: sqlite3.Connection, user: dict | None, home_ids: list[int]) -> set[int]:
     if not user or not home_ids:
         return set()
