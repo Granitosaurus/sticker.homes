@@ -1,0 +1,132 @@
+"""Combination generators: sticker art assembled from interchangeable parts.
+
+A generator is a JSON file in static/generators/ (built by scripts/). The same
+file drives the in-browser preview (static/generate.js) and the PNG saved here,
+so keep `compose_svg` in step with `compose` in generate.js.
+
+The client only ever sends *choices* (part ids and colours). The server checks
+them against the registry and renders the SVG itself, so no user-supplied
+markup or image bytes get anywhere near the rasteriser.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import threading
+from functools import cache
+from pathlib import Path
+
+import resvg_py
+from PIL import Image
+from PIL.PngImagePlugin import PngInfo
+
+DIR = Path(__file__).parent / "static" / "generators"
+COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+RENDER_WIDTH = 1600  # px across the full view; the result is trimmed afterwards
+_slots = threading.BoundedSemaphore(2)
+
+
+class GeneratorError(ValueError):
+    """A user-facing problem with a selection."""
+
+
+@cache
+def get(gen_id: str) -> dict | None:
+    if not re.fullmatch(r"[a-z0-9-]{1,32}", gen_id or ""):
+        return None
+    path = DIR / f"{gen_id}.json"
+    if not path.is_file():
+        return None
+    gen = json.loads(path.read_text())
+    for layer in gen["layers"]:
+        layer["by_id"] = {o["id"]: o for o in layer["options"]}
+    return gen
+
+
+def available() -> list[dict]:
+    """Summaries of every installed generator, for the Generate page."""
+    out = []
+    for p in sorted(DIR.glob("*.json")):
+        if g := get(p.stem):
+            out.append({k: g[k] for k in ("id", "name", "blurb", "credit", "license")})
+    return out
+
+
+def clean_selection(gen: dict, data: object) -> dict:
+    """Validate `{parts, colors, stroke, mirror}` from a client against the registry."""
+    if not isinstance(data, dict):
+        raise GeneratorError("Nothing to generate.")
+    parts_in = data.get("parts") if isinstance(data.get("parts"), dict) else {}
+    colors_in = data.get("colors") if isinstance(data.get("colors"), dict) else {}
+    parts: dict[str, str | None] = {}
+    colors: dict[str, str] = {}
+    for layer in gen["layers"]:
+        key = layer["key"]
+        choice = parts_in.get(key)
+        if choice in (None, ""):
+            parts[key] = None
+        elif isinstance(choice, str) and choice in layer["by_id"]:
+            parts[key] = choice
+        else:
+            raise GeneratorError(f"Unknown {layer['label'].lower()} option.")
+        if layer["fill"]:
+            colors[key] = _color(colors_in.get(key), "#FFFFFF")
+    if not any(parts.values()):
+        raise GeneratorError("Pick at least one part.")
+    return {
+        "parts": parts,
+        "colors": colors,
+        "stroke": _color(data.get("stroke"), "#000000"),
+        "mirror": data.get("mirror") is True,
+    }
+
+
+def _color(value: object, default: str) -> str:
+    if value in (None, ""):
+        return default
+    if not isinstance(value, str) or not COLOR_RE.match(value):
+        raise GeneratorError("Colours must look like #aabbcc.")
+    return value.upper()
+
+
+def compose_svg(gen: dict, sel: dict) -> str:
+    x, y, w, h = gen["view"]
+    groups = []
+    for layer in gen["layers"]:
+        pid = sel["parts"].get(layer["key"])
+        if not pid:
+            continue
+        frag = layer["by_id"][pid]["svg"]
+        frag = frag.replace("{{FILL}}", sel["colors"].get(layer["key"], "#FFFFFF"))
+        frag = frag.replace("{{STROKE}}", sel["stroke"])
+        t = layer["transform"]
+        groups.append(f'<g transform="{t}">{frag}</g>' if t else frag)
+    body = "".join(groups)
+    if sel["mirror"]:
+        body = f'<g transform="translate({2 * x + w} 0) scale(-1 1)">{body}</g>'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {w} {h}">{body}</svg>'
+
+
+def render_png(gen: dict, sel: dict, title: str = "") -> bytes:
+    """Rasterise a validated selection to a PNG that carries the generator's credit.
+
+    The text chunks are the same ones storage.normalise reads on upload, so the
+    sticker arrives with its name, credit, licence, source and tags filled in.
+    """
+    svg = compose_svg(gen, sel)
+    with _slots:
+        try:
+            raw = resvg_py.svg_to_bytes(svg_string=svg, width=RENDER_WIDTH)
+        except ValueError as exc:  # never expected: all inputs are validated
+            raise GeneratorError("Couldn't draw that combination.") from exc
+    info = PngInfo()
+    info.add_text("Title", title or gen["name"])
+    info.add_text("Author", gen["credit"])
+    info.add_text("License", "https://creativecommons.org/publicdomain/zero/1.0/")
+    info.add_text("Source", gen["source"])
+    info.add_text("Keywords", gen["tags"])
+    out = io.BytesIO()
+    Image.open(io.BytesIO(bytes(raw))).save(out, "PNG", pnginfo=info)
+    return out.getvalue()

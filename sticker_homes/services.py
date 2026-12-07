@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 from datetime import timedelta
 
-from . import db, mastodon, pipeline, storage
+from . import db, generators, mastodon, pipeline, storage
 from .config import settings
 
 # ----------------------------------------------------------------------- users
@@ -310,6 +310,26 @@ def ingest(
             license=fields.get("license"),
         )
     return sticker, created
+
+
+def generate_sticker(
+    conn: sqlite3.Connection, user: dict, gen_id: str, data: object
+) -> tuple[dict, bool]:
+    """Render a combination-generator selection and add it as the user's sticker.
+
+    Goes through `ingest` like any upload, so quotas, dedup and the metadata
+    chunks (credit, licence, source, tags) behave identically.
+    """
+    gen = generators.get(gen_id)
+    if gen is None:
+        raise InputError("Unknown generator.")
+    try:
+        sel = generators.clean_selection(gen, data)
+        name = clean_text(data.get("name"), NAME_MAX) if isinstance(data, dict) else ""
+        png = generators.render_png(gen, sel, name)
+    except generators.GeneratorError as exc:
+        raise InputError(str(exc)) from exc
+    return ingest(conn, user, png, f"{gen_id}.png")
 
 
 def update_sticker(

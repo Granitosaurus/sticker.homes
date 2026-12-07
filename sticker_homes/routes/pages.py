@@ -12,7 +12,7 @@ from litestar.exceptions import NotFoundException
 from litestar.params import Body, FromPath, FromQuery
 from litestar.response import Redirect, Template
 
-from .. import db, services, storage
+from .. import db, generators, services, storage
 from ..config import settings
 from ..web import client_ip, flash, render, require_login, write_rate_limit
 
@@ -106,6 +106,28 @@ def library_page(
         sorts=services.SORTS,
         sort=sort if sort in services.SORTS else "",
     )
+
+
+@get("/generate", sync_to_thread=True)
+def generate_index(request: Request, user: NamedDependency[dict | None]) -> Template:
+    return render(
+        request,
+        "generate_index.html.jinja",
+        user=user,
+        generators=generators.available(),
+        licenses=services.LICENSES,
+    )
+
+
+@get("/generate/{gen_id:str}", sync_to_thread=True)
+def generate_page(
+    request: Request, user: NamedDependency[dict | None], gen_id: FromPath[str]
+) -> Template:
+    gen = generators.get(gen_id)
+    if gen is None:
+        raise NotFoundException()
+    meta = {k: gen[k] for k in ("id", "name", "blurb", "credit", "source", "license")}
+    return render(request, "generate.html.jinja", user=user, gen=meta, licenses=services.LICENSES)
 
 
 def _files_from(data: dict[str, Any]) -> list[UploadFile]:
@@ -422,6 +444,8 @@ router = Router(
         about,
         open_houses,
         library_page,
+        generate_index,
+        generate_page,
         upload,
         sticker_edit,
         sticker_submit,

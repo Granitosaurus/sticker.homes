@@ -80,6 +80,7 @@
 
 @source "../sticker_homes/templates";
 @source "../sticker_homes/static/editor.js";
+@source "../sticker_homes/static/generate.js";
 
 /* ------------------------------------------------------------- base */
 

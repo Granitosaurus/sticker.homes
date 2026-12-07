@@ -144,3 +144,21 @@ Why things are the way they are. First iteration: 2026-12-06.
 - `exports` and `home_items` keep a sticker alive only while it exists: deleting
   a public sticker removes it from *other* users' homes (cascade). The library
   "Delete" confirm says so; consider soft-retiring public stickers instead.
+
+## Generators (combination stickers)
+
+- A generator is one JSON file in `static/generators/` (layers, each with options holding an SVG
+  fragment with `{{FILL}}`/`{{STROKE}}` placeholders). It's built by `scripts/build_openpeeps.py`
+  from a react-peeps checkout (the Open Peeps art is CC0; see `static/generators/NOTICE.md`).
+  v1 is busts only; sitting/standing poses exist upstream but aren't extracted.
+- The same JSON drives the browser preview (`static/generate.js`, `compose`) and the saved PNG
+  (`generators.compose_svg`); keep the two in step, like `apply_fx`/`fxStyle`.
+- The client sends only choices (part ids, `#rrggbb` colours, flip). `generators.clean_selection`
+  validates them against the registry and the server renders with resvg (`resvg-py`, bundled wheel,
+  no system libs). No user markup or bytes reach the rasteriser. The PNG carries Title/Author/
+  License/Source/Keywords chunks, so it goes through `services.ingest` like an upload: quotas,
+  dedup (identical choices give the same sticker) and credit/licence prefill all behave the same.
+- Not stored: the selection itself, so a generated sticker can't be reopened for editing yet
+  (would need a `stickers.generator` JSON column + migration).
+- To add a generator: drop a JSON with the same shape in `static/generators/`, no code changes.
+

@@ -382,6 +382,27 @@ def upload(user: NamedDependency[dict | None], data: Multipart) -> Response:
     )
 
 
+@post(
+    "/api/generate/{gen_id:str}",
+    sync_to_thread=True,
+    guards=[require_login],
+    middleware=write_rate_limit,
+)
+def generate(
+    user: NamedDependency[dict | None],
+    gen_id: FromPath[str],
+    data: Annotated[dict[str, Any], Body()],
+) -> Response:
+    try:
+        with db.connect() as conn:
+            sticker, created = services.generate_sticker(conn, user, gen_id, data)
+    except (services.InputError, storage.UploadError) as exc:
+        return err(str(exc))
+    return Response(
+        {"sticker": services.sticker_json(sticker, user), "created": created}, status_code=200
+    )
+
+
 def _sticker_op(user: dict, sticker_id: int, fn) -> Response:
     try:
         with db.connect() as conn:
@@ -459,6 +480,7 @@ router = Router(
         home_unlike,
         sticker_like,
         sticker_unlike,
+        generate,
         home_state,
         home_stickers,
         sheet_create,
