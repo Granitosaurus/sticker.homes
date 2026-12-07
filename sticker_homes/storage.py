@@ -18,6 +18,7 @@ import ipaddress
 import os
 import socket
 import threading
+import time
 import warnings
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ from urllib.parse import urljoin
 import httpx
 from PIL import Image, ImageOps
 
+from . import outbound
 from .config import SITE_NAME, settings
 from .pipeline import ALPHA_CUTOFF
 
@@ -36,7 +38,7 @@ MAX_SIDE = 4000  # stored long side; ~280 mm at 360 dpi, more than A4 can use
 MIN_SIDE = 16
 THUMB_PX = 320
 PREVIEW_PX = 900  # editor previews render from this, not the full image
-FETCH_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+FETCH_DEADLINE_SECONDS = 30.0  # all redirects together
 MAX_REDIRECTS = 3
 
 # Pillow only *warns* between MAX_IMAGE_PIXELS and 2x it; we turn the warning
@@ -54,6 +56,7 @@ class Normalised:
     sha: str
     width: int
     height: int
+    thumb: bytes = field(repr=False, compare=False)
     # Whitelisted PNG text chunks the uploader embedded (see EMBED_KEYS). Claims
     # only: the same trust level as the credit/licence fields of the edit form.
     meta: dict = field(default_factory=dict, compare=False)
@@ -97,7 +100,7 @@ def _normalise(data: bytes) -> Normalised:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            im = Image.open(io.BytesIO(data))
+            im = Image.open(io.BytesIO(data), formats=sorted(ALLOWED_FORMATS))
             if im.format not in ALLOWED_FORMATS:
                 raise UploadError("Only PNG, JPEG, WebP and GIF images are accepted.")
             if im.width * im.height > MAX_PIXELS:
@@ -125,7 +128,16 @@ def _normalise(data: bytes) -> Normalised:
     buf = io.BytesIO()
     im.save(buf, "PNG", compress_level=6)  # no info dict passed: no metadata carried over
     png = buf.getvalue()
-    return Normalised(png, hashlib.sha256(png).hexdigest(), im.width, im.height, meta)
+    sha = hashlib.sha256(png).hexdigest()
+    return Normalised(png, sha, im.width, im.height, _thumbnail(im), meta)
+
+
+def _thumbnail(im: Image.Image) -> bytes:
+    small = im.copy()
+    small.thumbnail((THUMB_PX, THUMB_PX), Image.LANCZOS)
+    buf = io.BytesIO()
+    small.save(buf, "WEBP", quality=85, method=4)
+    return buf.getvalue()
 
 
 def image_path(sha: str) -> Path:
@@ -148,11 +160,7 @@ def store(img: Normalised) -> None:
     if not image_path(img.sha).exists():
         _atomic_write(image_path(img.sha), img.png)
     if not thumb_path(img.sha).exists():
-        im = Image.open(io.BytesIO(img.png))
-        im.thumbnail((THUMB_PX, THUMB_PX), Image.LANCZOS)
-        buf = io.BytesIO()
-        im.save(buf, "WEBP", quality=85, method=4)
-        _atomic_write(thumb_path(img.sha), buf.getvalue())
+        _atomic_write(thumb_path(img.sha), img.thumb)
 
 
 def remove(sha: str) -> None:
@@ -200,9 +208,9 @@ def preview_source(sha: str) -> Image.Image:
 # RFC 1918, link-local, CGNAT/Tailscale 100.64/10, ULA...), and the request
 # goes to the exact IP we checked (Host header + TLS SNI keep the name), which
 # closes the DNS-rebinding gap between "check" and "connect". Redirects are
-# followed by hand so every hop is checked the same way. The body is streamed
-# and cut off at the upload limit. On stork the container's egress firewall
-# blocks the tailnet/LAN as well; this is the in-app layer.
+# followed by hand so every hop is checked the same way. outbound.request cuts
+# the body off at the upload limit and the whole fetch at a deadline. On stork
+# the container's egress firewall also blocks the tailnet/LAN; this is the in-app layer.
 
 
 def _public_ip(host: str, port: int) -> str:
@@ -223,6 +231,7 @@ def fetch_url(url: str) -> tuple[bytes, str]:
     if len(url) > 2048:
         raise UploadError("That URL is too long.")
     limit = max_bytes()
+    give_up_at = time.monotonic() + FETCH_DEADLINE_SECONDS
     for _ in range(MAX_REDIRECTS + 1):
         try:
             u = httpx.URL(url)
@@ -242,34 +251,31 @@ def fetch_url(url: str) -> tuple[bytes, str]:
             "User-Agent": f"{SITE_NAME}/{settings.version} (image import)",
             "Accept": "image/png,image/webp,image/jpeg,image/gif;q=0.9,*/*;q=0.1",
         }
+        remaining = give_up_at - time.monotonic()
+        if remaining <= 0:
+            raise UploadError("Couldn't download that URL (it took too long).")
         try:
-            with httpx.Client(timeout=FETCH_TIMEOUT, follow_redirects=False) as client:
-                req = client.build_request(
-                    "GET", target, headers=headers, extensions={"sni_hostname": u.host}
-                )
-                resp = client.send(req, stream=True)
-                try:
-                    if resp.is_redirect:
-                        loc = resp.headers.get("location", "")
-                        if not loc:
-                            raise UploadError("The URL redirected nowhere.")
-                        url = urljoin(str(u), loc)
-                        continue
-                    if resp.status_code != 200:
-                        raise UploadError(f"The server answered {resp.status_code}.")
-                    declared = resp.headers.get("content-length")
-                    if declared and declared.isdigit() and int(declared) > limit:
-                        raise UploadError(f"Images can be at most {settings.max_upload_mb} MB.")
-                    buf = bytearray()
-                    for chunk in resp.iter_bytes():
-                        buf += chunk
-                        if len(buf) > limit:
-                            raise UploadError(f"Images can be at most {settings.max_upload_mb} MB.")
-                    return bytes(buf), str(u)
-                finally:
-                    resp.close()
+            reply = outbound.request(
+                "GET",
+                target,
+                headers=headers,
+                extensions={"sni_hostname": u.host},
+                max_bytes=limit,
+                deadline=remaining,
+            )
+        except outbound.TooLarge as exc:
+            raise UploadError(f"Images can be at most {settings.max_upload_mb} MB.") from exc
         except httpx.HTTPError as exc:
             raise UploadError(f"Couldn't download that URL ({type(exc).__name__}).") from exc
+        if 300 <= reply.status < 400:
+            loc = reply.headers.get("location", "")
+            if not loc:
+                raise UploadError("The URL redirected nowhere.")
+            url = urljoin(str(u), loc)
+            continue
+        if reply.status != 200:
+            raise UploadError(f"The server answered {reply.status}.")
+        return reply.body, str(u)
     raise UploadError("Too many redirects.")
 
 

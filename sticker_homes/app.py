@@ -193,8 +193,8 @@ def create_app() -> Litestar:
         lifespan=[lifespan],
         debug=settings.debug,
         openapi_config=None,  # public site, no API docs
-        # Uploads: up to MAX_FILES files of max_upload_mb each, plus form fields.
-        request_max_body_size=(settings.max_upload_mb * pages.MAX_FILES + 1) * 1024 * 1024,
+        # Upload routes raise this themselves (pages.UPLOAD_MAX_BODY).
+        request_max_body_size=1024 * 1024,
     )
 
 

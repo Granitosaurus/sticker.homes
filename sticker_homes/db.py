@@ -187,7 +187,9 @@ CREATE TABLE IF NOT EXISTS exports (
     error       TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL,
     started_at  TEXT,
-    finished_at TEXT
+    finished_at TEXT,
+    attempts    INTEGER NOT NULL DEFAULT 0,  -- times a build was started
+    shas        TEXT                          -- images in the build, space separated
 );
 
 -- Copyright / trademark / abuse claims from the public form. Nothing acts on
@@ -243,7 +245,7 @@ CREATE INDEX IF NOT EXISTS exports_sheet ON exports (sheet_id);
 CREATE INDEX IF NOT EXISTS exports_status ON exports (status);
 """
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def _migrate(conn: sqlite3.Connection, version: int) -> None:
@@ -258,6 +260,12 @@ def _migrate(conn: sqlite3.Connection, version: int) -> None:
         _homes_to_sheets(conn)
     if version < 4:
         conn.execute("INSERT INTO stickers_fts (stickers_fts) VALUES ('rebuild')")
+    if version < 5:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(exports)")}
+        if "attempts" not in cols:
+            conn.execute("ALTER TABLE exports ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+        if "shas" not in cols:
+            conn.execute("ALTER TABLE exports ADD COLUMN shas TEXT")
 
 
 def _homes_to_sheets(conn: sqlite3.Connection) -> None:
@@ -327,22 +335,39 @@ def init_db(path: Path | None = None) -> None:
 
 
 @contextmanager
-def connect(path: Path | None = None) -> Iterator[sqlite3.Connection]:
-    """Open a connection for one unit of work. Commits on success, rolls back on error."""
+def _transaction(path: Path | None, begin: str, read_only: bool) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(path or settings.db_path, timeout=10, isolation_level=None)
     conn.row_factory = _dict_factory
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA busy_timeout=10000")
     try:
-        # Take the write lock up front: no busy upgrade, no check-then-write races.
-        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=10000")
+        if read_only:
+            conn.execute("PRAGMA query_only=ON")
+        conn.execute(begin)
         yield conn
         conn.execute("COMMIT")
     except BaseException:
-        conn.execute("ROLLBACK")
+        if conn.in_transaction:  # BEGIN itself may be what failed
+            conn.execute("ROLLBACK")
         raise
     finally:
         conn.close()
+
+
+def connect(path: Path | None = None):
+    """One unit of work that may write. Commits on success, rolls back on error.
+
+    Holds the database's only write lock throughout, so never do network
+    requests, image work or anything else slow inside it. Use `read` when
+    nothing is written.
+    """
+    # Take the write lock up front: no busy upgrade, no check-then-write races.
+    return _transaction(path, "BEGIN IMMEDIATE", read_only=False)
+
+
+def read(path: Path | None = None):
+    """A read-only unit of work: a consistent snapshot that blocks nobody (WAL)."""
+    return _transaction(path, "BEGIN", read_only=True)
 
 
 def backup(dest_dir: Path | None = None, keep: int = 48) -> Path:

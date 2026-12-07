@@ -35,6 +35,7 @@ class Settings:
     user_quota_mb: int = 250
     user_max_stickers: int = 600
     uploads_per_hour: int = 120
+    export_quota_mb: int = 500  # built PDFs kept per user
     min_free_gb: float = 2.0
     render_workers: int = 4
     contact_email: str = ""
@@ -101,6 +102,7 @@ def load_settings() -> Settings:
         user_quota_mb=_int("HOMES_USER_QUOTA_MB", 250),
         user_max_stickers=_int("HOMES_USER_MAX_STICKERS", 600),
         uploads_per_hour=_int("HOMES_UPLOADS_PER_HOUR", 120),
+        export_quota_mb=_int("HOMES_EXPORT_QUOTA_MB", 500),
         min_free_gb=float(os.environ.get("HOMES_MIN_FREE_GB", "") or 2),
         render_workers=_int("HOMES_RENDER_WORKERS", 4),
         contact_email=os.environ.get("HOMES_CONTACT_EMAIL", "").strip(),

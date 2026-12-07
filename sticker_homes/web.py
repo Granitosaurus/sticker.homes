@@ -50,7 +50,7 @@ def current_user(request: Request) -> dict | None:
     user_id = request.session.get("user_id")
     if not user_id:
         return None
-    with db.connect() as conn:
+    with db.read() as conn:
         user = services.get_user(conn, int(user_id))
     if user is None or user["banned"]:
         request.session.pop("user_id", None)
@@ -68,7 +68,7 @@ def require_admin(connection: ASGIConnection, _: BaseRouteHandler) -> None:
     user_id = connection.session.get("user_id")
     if not user_id:
         raise NotFoundException()
-    with db.connect() as conn:
+    with db.read() as conn:
         user = services.get_user(conn, int(user_id))
     if not services.is_admin(user):
         raise NotFoundException()

@@ -1,5 +1,6 @@
 import json
 import re
+import sqlite3
 
 import pytest
 from conftest import csrf, login_as, logout, make_user, png_bytes, upload
@@ -701,3 +702,166 @@ def test_footer_links_source_and_verifies_mastodon(client):
     page = client.get("/").text
     assert 'rel="me" href="https://mastodon.art/@stickerhomes"' in page
     assert 'href="https://github.com/Granitosaurus/sticker.homes"' in page
+
+
+def _built_sheet(client, owner, sticker_id):
+    """A public home of `owner` with one built sheet holding the sticker."""
+    with db.connect() as conn:
+        home = services.create_home(conn, owner, "Show")
+        services.add_home_stickers(conn, owner, home["id"], [sticker_id])
+        sheet = services.create_sheet(conn, owner, home["id"])
+        export = services.request_export(conn, owner, sheet["id"])
+        services.claim_next_export(conn)
+        services.finish_export(conn, export["id"], {"pages": 1, "placed": 1})
+        services.update_home(
+            conn,
+            owner,
+            home["id"],
+            title="Show",
+            blurb="",
+            theme="meadow",
+            emoji="",
+            is_public=True,
+        )
+        home = services.get_home(conn, home["id"])
+    job_dir = settings.export_dir / str(export["id"])
+    job_dir.mkdir(parents=True)
+    (job_dir / "sheet.pdf").write_bytes(b"%PDF-1.4 test")
+    return home, export
+
+
+@pytest.mark.parametrize("how", ["hide", "remove", "delete"])
+def test_taken_down_stickers_leave_built_pdfs(client, how):
+    alice = make_user()
+    login_as(client, alice)
+    s = upload(client, ("a.png", png_bytes()))["added"][0]
+    home, export = _built_sheet(client, alice, s["id"])
+    url = f"/exports/{export['id']}/sheet.pdf"
+    logout(client)
+    r = client.get(url)
+    assert r.status_code == 200 and "no-cache" in r.headers["cache-control"]
+    with db.connect() as conn:
+        if how == "hide":
+            services.set_sticker_hidden(conn, s["id"], True)
+        elif how == "remove":
+            services.remove_home_stickers(conn, alice, home["id"], [s["id"]])
+        else:
+            services.delete_sticker(conn, alice, s["id"])
+    assert client.get(url).status_code == 404
+    assert url not in client.get(services.home_url(home)).text
+    login_as(client, alice)  # the owner keeps their own build
+    assert client.get(url).status_code == 200
+
+
+def test_withdrawn_sticker_is_not_served_through_someone_elses_home(client):
+    alice, bob = make_user(), make_user("bob@example.social")
+    login_as(client, alice)
+    s = upload(client, ("a.png", png_bytes()))["added"][0]
+    with db.connect() as conn:
+        services.review(conn, None, s["id"], True)
+    _, export = _built_sheet(client, bob, s["id"])
+    logout(client)
+    assert client.get(f"/img/{s['sha']}.png").status_code == 200
+    with db.connect() as conn:
+        services.withdraw_sticker(conn, alice, s["id"])
+    assert client.get(f"/img/{s['sha']}.png").status_code == 404
+    assert client.get(f"/exports/{export['id']}/sheet.pdf").status_code == 404
+
+
+def test_reads_do_not_wait_for_the_writer(client):
+    with db.connect() as writer:
+        writer.execute("UPDATE users SET banned = banned")
+        assert client.get("/houses").status_code == 200
+    with db.read() as conn, pytest.raises(sqlite3.OperationalError):
+        conn.execute("UPDATE users SET banned = 1")
+
+
+def test_login_does_not_hold_the_database_while_calling_out(client, fake, monkeypatch):
+    from sticker_homes import mastodon
+
+    def exchange_code(app, code):
+        with db.connect():  # would time out if the handler held the lock
+            pass
+        return "token-for-abc"
+
+    monkeypatch.setattr(mastodon, "exchange_code", exchange_code)
+    fake.accounts["token-for-abc"] = mastodon.RemoteAccount(
+        "7", "eve", "Eve", "", "https://ex.social/@eve", None
+    )
+    token = csrf(client, "/auth/login")
+    client.post(
+        "/auth/login", data={"instance": "ex.social", "_csrf_token": token}, follow_redirects=False
+    )
+    state = client.get_session_data()["oauth"]["state"]
+    client.get(f"/auth/callback?code=abc&state={state}", follow_redirects=False)
+    with db.read() as conn:
+        assert services.get_user_by_acct(conn, "eve@ex.social")
+
+
+def test_small_preview_is_capped_and_budgeted(client, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    login_as(client, make_user())
+    s = upload(client, ("a.png", png_bytes()))["added"][0]
+
+    def preview(size):
+        d = json.dumps({"sticker": s["id"], "size": size, "fx": {}, "border": {"offset": 8}})
+        return client.get("/api/preview", params={"d": d})
+
+    r = preview(5)
+    assert r.status_code == 200
+    assert max(Image.open(io.BytesIO(r.content)).size) < 800
+    monkeypatch.setattr(render, "PREVIEW_RENDERS_PER_MINUTE", 1)
+    assert preview(6).status_code == 429
+    assert preview(5).status_code == 200  # cached: costs nothing
+
+
+def test_large_bodies_only_on_upload_routes(client):
+    login_as(client, make_user())
+    token = csrf(client)
+    big = "x" * (2 * 1024 * 1024)
+    r = client.post("/api/stickers/bulk", json={"action": big}, headers={"x-csrftoken": token})
+    assert r.status_code == 413
+    # noise doesn't compress: a file well over the 1 MB default
+    import io
+    import os
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.frombytes("RGB", (800, 800), os.urandom(800 * 800 * 3)).save(buf, "PNG")
+    assert len(buf.getvalue()) > 1024 * 1024
+    assert len(upload(client, ("noise.png", buf.getvalue()))["added"]) == 1
+
+
+def test_interrupted_build_is_retried_once(client):
+    login_as(client, make_user())
+    s = upload(client, ("a.png", png_bytes()))["added"][0]
+    with db.connect() as conn:
+        user = services.get_user_by_acct(conn, "alice@example.social")
+        home = services.create_home(conn, user, "H")
+        services.add_home_stickers(conn, user, home["id"], [s["id"]])
+        sheet = services.create_sheet(conn, user, home["id"])
+        export = services.request_export(conn, user, sheet["id"])
+        for expected in ("queued", "failed"):
+            services.claim_next_export(conn)
+            services.recover_exports(conn)
+            assert services.get_export(conn, export["id"])["status"] == expected
+
+
+def test_old_builds_are_trimmed_to_the_quota(client, monkeypatch):
+    monkeypatch.setattr(settings, "export_quota_mb", 1)
+    login_as(client, make_user())
+    s = upload(client, ("a.png", png_bytes()))["added"][0]
+    with db.read() as conn:
+        user = services.get_user_by_acct(conn, "alice@example.social")
+    ids = []
+    for _ in range(3):
+        _, export = _built_sheet(client, user, s["id"])
+        (settings.export_dir / str(export["id"]) / "p1.png").write_bytes(bytes(700 * 1024))
+        ids.append(export["id"])
+    with db.connect() as conn:
+        assert services.trim_exports(conn, user["id"]) == 2
+    assert [(settings.export_dir / str(i)).exists() for i in ids] == [False, False, True]

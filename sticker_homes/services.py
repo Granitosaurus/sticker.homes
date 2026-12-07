@@ -9,6 +9,7 @@ import re
 import shutil
 import sqlite3
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import unquote
 
 from . import db, generators, mastodon, pipeline, storage
@@ -219,8 +220,8 @@ def can_view_image(conn: sqlite3.Connection, sha: str, user: dict | None) -> boo
                  s.status = 'public' OR EXISTS (
                    SELECT 1 FROM home_stickers hs JOIN homes h ON h.id = hs.home_id
                    JOIN users hu ON hu.id = h.owner_id
-                   WHERE hs.sticker_id = s.id AND h.is_public = 1 AND h.hidden = 0
-                     AND hu.banned = 0))
+                   WHERE hs.sticker_id = s.id AND h.owner_id = s.owner_id
+                     AND h.is_public = 1 AND h.hidden = 0 AND hu.banned = 0))
                LIMIT 1""",
             (sha,),
         ).fetchone()
@@ -287,11 +288,11 @@ def add_sticker(
 def ingest(
     conn: sqlite3.Connection,
     user: dict,
-    data: bytes,
+    img: storage.Normalised,
     filename: str,
     source_url: str = "",
 ) -> tuple[dict, bool]:
-    img = storage.normalise(data)
+    """Add a `storage.normalise`d upload, with the metadata it carried."""
     fields = embedded_fields(img.meta)
     sticker, created = add_sticker(
         conn,
@@ -313,13 +314,12 @@ def ingest(
     return sticker, created
 
 
-def generate_sticker(
-    conn: sqlite3.Connection, user: dict, gen_id: str, data: object
-) -> tuple[dict, bool]:
-    """Render a combination-generator selection and add it as the user's sticker.
+def render_generator(gen_id: str, data: object) -> storage.Normalised:
+    """Render a combination-generator selection, ready for `ingest`.
 
-    Goes through `ingest` like any upload, so quotas, dedup and the metadata
-    chunks (credit, licence, source, tags) behave identically.
+    Slow, so it is separate: call it outside any database transaction. Going
+    through `ingest` afterwards means quotas, dedup and the metadata chunks
+    (credit, licence, source, tags) behave as for any upload.
     """
     gen = generators.get(gen_id)
     if gen is None:
@@ -330,7 +330,7 @@ def generate_sticker(
         png = generators.render_png(gen, sel, name)
     except generators.GeneratorError as exc:
         raise InputError(str(exc)) from exc
-    return ingest(conn, user, png, f"{gen_id}.png")
+    return storage.normalise(png)
 
 
 def update_sticker(
@@ -846,9 +846,10 @@ def homepage_home(conn: sqlite3.Connection, ref: str = "") -> dict | None:
 
 
 def first_built_export(conn: sqlite3.Connection, home_id: int) -> dict | None:
-    """The newest PDF of the home's first sheet that has one."""
+    """The newest PDF of the home's first sheet that has one fit to show anyone."""
+    home = get_home(conn, home_id)
     exports = (newest_done_export(conn, sh["id"]) for sh in home_sheets(conn, home_id))
-    return next((e for e in exports if e), None)
+    return next((e for e in exports if e and export_is_shareable(conn, e, home)), None)
 
 
 def liked_home_ids(conn: sqlite3.Connection, user: dict | None, home_ids: list[int]) -> set[int]:
@@ -1001,7 +1002,9 @@ def cover_items(conn: sqlite3.Connection, home_ids: list[int], per_home: int = 6
     rows = conn.execute(
         f"""SELECT hs.home_id, s.image_sha, s.name FROM home_stickers hs
             JOIN stickers s ON s.id = hs.sticker_id JOIN users u ON u.id = s.owner_id
+            JOIN homes h ON h.id = hs.home_id
             WHERE hs.home_id IN ({marks}) AND s.hidden = 0 AND u.banned = 0
+              AND (s.owner_id = h.owner_id OR s.status = 'public')
             ORDER BY hs.home_id, hs.pos""",
         home_ids,
     ).fetchall()
@@ -1352,6 +1355,23 @@ def sheet_card(conn: sqlite3.Connection, sheet: dict) -> dict:
     }
 
 
+def export_is_shareable(conn: sqlite3.Connection, export: dict, home: dict) -> bool:
+    """May people other than the owner still be given this built PDF?
+
+    A PDF keeps its images after they are taken down, withdrawn, deleted or
+    removed from the home, so every one must still be in the home and usable.
+    """
+    if export["shas"] is None:  # built before images were recorded
+        sheet = get_sheet(conn, export["sheet_id"])
+        return export["spec_hash"] == spec_hash(export_spec(conn, sheet))
+    allowed = {
+        s["image_sha"]
+        for s in home_stickers(conn, home["id"])
+        if _sticker_usable_for(s, home["owner_id"])
+    }
+    return set(export["shas"].split()) <= allowed
+
+
 def export_home(conn: sqlite3.Connection, export: dict) -> dict | None:
     """The home an export belongs to (via its sheet)."""
     sheet = get_sheet(conn, export["sheet_id"])
@@ -1384,6 +1404,8 @@ def request_export(conn: sqlite3.Connection, user: dict, sheet_id: int) -> dict:
     ).fetchone()["n"]
     if recent >= EXPORTS_PER_HOUR:
         raise InputError("That's a lot of sheets in one hour; try again a bit later.")
+    if not storage.disk_has_room():
+        raise InputError("The site is out of storage space right now. Sorry!")
     cur = conn.execute(
         "INSERT INTO exports (sheet_id, user_id, spec_hash, created_at) VALUES (?, ?, ?, ?)",
         (sheet["id"], user["id"], h, db.iso(db.now())),
@@ -1406,11 +1428,13 @@ def claim_next_export(conn: sqlite3.Connection) -> tuple[dict, dict] | None:
     if not e:
         return None
     sheet = get_sheet(conn, e["sheet_id"])
-    conn.execute(
-        "UPDATE exports SET status = 'running', started_at = ? WHERE id = ?",
-        (db.iso(db.now()), e["id"]),
-    )
     spec = export_spec(conn, sheet)
+    shas = " ".join(sorted({it["sha"] for it in spec["items"]}))
+    conn.execute(
+        """UPDATE exports SET status = 'running', started_at = ?, attempts = attempts + 1,
+                              shas = ? WHERE id = ?""",
+        (db.iso(db.now()), shas, e["id"]),
+    )
     return get_export(conn, e["id"]), spec
 
 
@@ -1441,11 +1465,51 @@ def finish_export(conn: sqlite3.Connection, export_id: int, result: dict) -> Non
     )
 
 
+MAX_BUILD_ATTEMPTS = 2
+
+
 def recover_exports(conn: sqlite3.Connection) -> int:
-    """After a restart, anything left 'running' never finished: queue it again."""
+    """After a restart, anything left 'running' never finished: queue it again.
+
+    Unless it has been tried before: a build that takes the server down with it
+    must not be retried forever.
+    """
+    conn.execute(
+        """UPDATE exports SET status = 'failed', error = 'Build failed.', finished_at = ?
+           WHERE status = 'running' AND attempts >= ?""",
+        (db.iso(db.now()), MAX_BUILD_ATTEMPTS),
+    )
     return conn.execute(
         "UPDATE exports SET status = 'queued', started_at = NULL WHERE status = 'running'"
     ).rowcount
+
+
+def _dir_bytes(path: Path) -> int:
+    try:
+        return sum(f.stat().st_size for f in path.iterdir() if f.is_file())
+    except OSError:
+        return 0
+
+
+def trim_exports(conn: sqlite3.Connection, user_id: int | None) -> int:
+    """Delete a user's oldest builds beyond their space for them (newest always stays)."""
+    user = get_user(conn, user_id) if user_id else None
+    if not user:
+        return 0
+    limit = settings.export_quota_mb * 1024 * 1024 * (ADMIN_LIMIT_FACTOR if is_admin(user) else 1)
+    rows = conn.execute(
+        "SELECT id FROM exports WHERE user_id = ? AND status = 'done' ORDER BY id DESC",
+        (user_id,),
+    ).fetchall()
+    used, dropped = 0, 0
+    for i, r in enumerate(rows):
+        path = settings.export_dir / str(r["id"])
+        used += _dir_bytes(path)
+        if i and used > limit:
+            shutil.rmtree(path, ignore_errors=True)
+            conn.execute("DELETE FROM exports WHERE id = ?", (r["id"],))
+            dropped += 1
+    return dropped
 
 
 def prune_exports(conn: sqlite3.Connection) -> int:

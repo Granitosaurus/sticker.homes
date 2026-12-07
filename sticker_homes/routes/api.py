@@ -16,7 +16,7 @@ from litestar.response import File
 from .. import db, pipeline, render, services, storage
 from ..config import settings
 from ..web import require_login, write_rate_limit
-from .pages import _files_from, ingest_all
+from .pages import UPLOAD_MAX_BODY, _files_from, ingest_all
 
 Multipart = Annotated[dict[str, Any], Body(media_type=RequestEncodingType.MULTI_PART)]
 SHA_RE = re.compile(r"^([0-9a-f]{64})\.(png|webp)$")
@@ -36,16 +36,16 @@ def image(user: NamedDependency[dict | None], name: FromPath[str]) -> Response:
     if not m:
         raise NotFoundException()
     sha, ext = m.groups()
-    with db.connect() as conn:
+    with db.read() as conn:
         if not services.can_view_image(conn, sha, user):
             raise NotFoundException()
         public = services.image_is_public(conn, sha)
     path = storage.image_path(sha) if ext == "png" else storage.thumb_path(sha)
     if not path.exists():
         raise NotFoundException()
-    # Content-addressed, so it never changes; but a private image must not
-    # sit in a shared cache.
-    cache = "public, max-age=31536000, immutable" if public else "private, max-age=3600"
+    # A private image must not sit in a shared cache.
+    # An hour, not forever: a takedown has to reach browser and CDN caches.
+    cache = "public, max-age=3600" if public else "private, max-age=3600"
     return Response(
         path.read_bytes(),
         media_type="image/png" if ext == "png" else "image/webp",
@@ -61,16 +61,18 @@ def preview(user: NamedDependency[dict | None], d: FromQuery[str]) -> Response:
         sid = int(req["sticker"])
     except (ValueError, KeyError, TypeError):
         return err("bad request")
-    with db.connect() as conn:
+    with db.read() as conn:
         s = services.get_sticker(conn, sid)
         if not s or not services.can_view_image(conn, s["image_sha"], user):
             raise NotFoundException()
     try:
         png = render.sticker_preview(
-            s["image_sha"], req.get("size"), req.get("fx"), req.get("border")
+            user["id"], s["image_sha"], req.get("size"), req.get("fx"), req.get("border")
         )
     except pipeline.LayoutError as exc:
         return err(str(exc))
+    except render.PreviewBusy as exc:
+        return err(str(exc), 429)
     return Response(
         png, media_type="image/png", headers={"cache-control": "private, max-age=86400"}
     )
@@ -133,7 +135,7 @@ def library_search(
 ) -> Response:
     """The public library, newest approvals first, searched server-side, paged."""
     limit = min(max(limit, 1), 100)
-    with db.connect() as conn:
+    with db.read() as conn:
         rows = services.library(conn, user, "public", q, limit=limit + 1, offset=offset)
     return Response(
         {
@@ -187,7 +189,7 @@ def _home_state(conn, user: dict, home: dict) -> dict:
 
 @get("/api/homes/{home_id:int}", sync_to_thread=True, guards=[require_login])
 def home_state(user: NamedDependency[dict | None], home_id: FromPath[int]) -> Response:
-    with db.connect() as conn:
+    with db.read() as conn:
         try:
             home = services.owned_home(conn, user, home_id)
         except services.InputError as exc:
@@ -251,6 +253,7 @@ def _sheet_state(conn, user: dict, sheet: dict) -> dict:
             "max_copies": services.MAX_TOTAL_COPIES,
             "dpi": pipeline.Options().dpi,
             "preview_px": render.PREVIEW_PX,
+            "preview_max_px_per_mm": render.PREVIEW_MAX_PX_PER_MM,
             "default_size": services.SHEET_DEFAULT_SIZE,
         },
     }
@@ -258,7 +261,7 @@ def _sheet_state(conn, user: dict, sheet: dict) -> dict:
 
 @get("/api/sheets/{sheet_id:int}", sync_to_thread=True, guards=[require_login])
 def sheet_state(user: NamedDependency[dict | None], sheet_id: FromPath[int]) -> Response:
-    with db.connect() as conn:
+    with db.read() as conn:
         try:
             sheet = services.owned_sheet(conn, user, sheet_id)
         except services.InputError as exc:
@@ -335,7 +338,7 @@ def export(user: NamedDependency[dict | None], sheet_id: FromPath[int]) -> Respo
 
 @get("/api/exports/{export_id:int}", sync_to_thread=True, guards=[require_login])
 def export_status(user: NamedDependency[dict | None], export_id: FromPath[int]) -> Response:
-    with db.connect() as conn:
+    with db.read() as conn:
         e = services.get_export(conn, export_id)
         home = services.export_home(conn, e) if e else None
         if not home or (home["owner_id"] != user["id"] and not services.is_admin(user)):
@@ -349,10 +352,13 @@ def export_file(
 ) -> File:
     if not EXPORT_FILE_RE.match(name):
         raise NotFoundException()
-    with db.connect() as conn:
+    with db.read() as conn:
         e = services.get_export(conn, export_id)
         home = services.export_home(conn, e) if e else None
         if not e or e["status"] != "done" or not services.can_view_home(home, user):
+            raise NotFoundException()
+        insider = user and (user["id"] == home["owner_id"] or services.is_admin(user))
+        if not insider and not services.export_is_shareable(conn, e, home):
             raise NotFoundException()
         base = (
             f"{home['slug']}-{services.slugify(services.get_sheet(conn, e['sheet_id'])['title'])}"
@@ -364,7 +370,13 @@ def export_file(
         name.rsplit(".")[-1]
     ]
     filename = f"{base}.pdf" if name == "sheet.pdf" else f"{base}-{name}"
-    return File(path=path, filename=filename, media_type=media, content_disposition_type="inline")
+    return File(
+        path=path,
+        filename=filename,
+        media_type=media,
+        content_disposition_type="inline",
+        headers={"cache-control": "private, no-cache"},
+    )
 
 
 @post(
@@ -372,6 +384,7 @@ def export_file(
     sync_to_thread=True,
     guards=[require_login],
     middleware=write_rate_limit,
+    request_max_body_size=UPLOAD_MAX_BODY,
 )
 def upload(user: NamedDependency[dict | None], data: Multipart) -> Response:
     url = data.get("url") if isinstance(data.get("url"), str) else ""
@@ -394,8 +407,9 @@ def generate(
     data: Annotated[dict[str, Any], Body()],
 ) -> Response:
     try:
+        img = services.render_generator(gen_id, data)
         with db.connect() as conn:
-            sticker, created = services.generate_sticker(conn, user, gen_id, data)
+            sticker, created = services.ingest(conn, user, img, f"{gen_id}.png")
     except (services.InputError, storage.UploadError) as exc:
         return err(str(exc))
     return Response(

@@ -50,8 +50,7 @@ def login_start(request: Request, data: Form) -> Redirect:
     next_url = _safe_next(data.get("next"))
     try:
         instance = mastodon.normalize_instance(data.get("instance", ""))
-        with db.connect() as conn:
-            app = mastodon.get_or_register_app(conn, instance)
+        app = mastodon.get_or_register_app(instance)
     except mastodon.MastodonError as exc:
         flash(request, str(exc), "error")
         return Redirect("/auth/login?" + urlencode({"next": next_url}))
@@ -80,13 +79,13 @@ def login_callback(
         return Redirect("/auth/login")
     instance = pending["instance"]
     try:
+        app = mastodon.get_or_register_app(instance)
+        token = mastodon.exchange_code(app, code)
+        account = mastodon.verify_credentials(instance, token)
+        # The token has served its only purpose (reading the profile): revoke it
+        # and never store it, so the database and backups hold nothing usable.
+        mastodon.revoke_token(app, token)
         with db.connect() as conn:
-            app = mastodon.get_or_register_app(conn, instance)
-            token = mastodon.exchange_code(app, code)
-            account = mastodon.verify_credentials(instance, token)
-            # The token has served its only purpose (reading the profile): revoke it
-            # and never store it, so the database and backups hold nothing usable.
-            mastodon.revoke_token(app, token)
             user = services.upsert_user(conn, instance, account)
     except mastodon.MastodonError as exc:
         flash(request, str(exc), "error")

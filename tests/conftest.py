@@ -25,7 +25,7 @@ class FakeMastodon:
         self.accounts: dict[str, mastodon.RemoteAccount] = {}
         self.revoked: list[str] = []
 
-    def get_or_register_app(self, conn, instance):
+    def get_or_register_app(self, instance):
         return {
             "instance": instance,
             "client_id": "cid",

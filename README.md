@@ -43,6 +43,7 @@ Mastodon redirects back to `HOMES_BASE_URL/auth/callback`, so log in through
 | `HOMES_USER_QUOTA_MB` | `250` | Stored (re-encoded) bytes per user |
 | `HOMES_USER_MAX_STICKERS` | `600` | Stickers per user |
 | `HOMES_UPLOADS_PER_HOUR` | `120` | New stickers per user per hour |
+| `HOMES_EXPORT_QUOTA_MB` | `500` | Built PDFs kept per user; the oldest are deleted beyond it |
 | `HOMES_MIN_FREE_GB` | `2` | Refuse new images below this much free disk (site-wide) |
 | `HOMES_RENDER_WORKERS` | `4` | Processes the layout step may use per export |
 | `HOMES_CONTACT_EMAIL` | empty | Shown on `/claims` as an alternative channel |
