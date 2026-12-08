@@ -106,10 +106,10 @@ session_config = CookieBackendConfig(
 
 # All JS/CSS is served from /static (no inline scripts, styles or event
 # handlers in the templates), which is what lets the CSP be this strict.
-# img-src allows any https host because avatars come from users' instances;
+# img-src allows any https host because avatars come from users' servers;
 # blob: is for the local previews of files picked for upload.
 # form-action needs https: because browsers apply it to the redirect after
-# POST /auth/login, which goes to the user's Mastodon server.
+# the login POSTs, which go to the user's Mastodon or Bluesky server.
 CONTENT_SECURITY_POLICY = "; ".join(
     [
         "default-src 'self'",
@@ -175,6 +175,7 @@ def create_app() -> Litestar:
             api.router,
             admin.router,
             auth.router,
+            meta.oauth_client_metadata,
             meta.robots,
             meta.sitemap,
             create_static_files_router(path="/static", directories=[HERE / "static"]),

@@ -14,9 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import io
-import ipaddress
 import os
-import socket
 import threading
 import time
 import warnings
@@ -215,14 +213,9 @@ def preview_source(sha: str) -> Image.Image:
 
 def _public_ip(host: str, port: int) -> str:
     try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError) as exc:
-        raise UploadError(f"Couldn't resolve {host}.") from exc
-    addrs = [ipaddress.ip_address(info[4][0]) for info in infos]
-    if not addrs or any(not a.is_global or a.is_multicast for a in addrs):
-        raise UploadError("That address isn't on the public internet.")
-    v4 = [a for a in addrs if a.version == 4]
-    return str((v4 or addrs)[0])
+        return outbound.public_ip(host, port)
+    except outbound.OutboundError as exc:
+        raise UploadError(str(exc)) from exc
 
 
 def fetch_url(url: str) -> tuple[bytes, str]:
@@ -237,14 +230,15 @@ def fetch_url(url: str) -> tuple[bytes, str]:
             u = httpx.URL(url)
         except Exception as exc:  # noqa: BLE001
             raise UploadError("That doesn't look like a URL.") from exc
-        if u.scheme not in ("http", "https") or not u.host:
+        if u.scheme not in ("http", "https") or not u.raw_host:
             raise UploadError("Only http(s) URLs can be fetched.")
         if u.port not in (None, 80, 443):
             raise UploadError("Only URLs on the standard ports can be fetched.")
         if u.userinfo:
             raise UploadError("URLs with credentials aren't accepted.")
         port = u.port or (443 if u.scheme == "https" else 80)
-        ip = _public_ip(u.host, port)
+        host = outbound.ascii_host(u)
+        ip = _public_ip(host, port)
         target = u.copy_with(host=ip)
         headers = {
             "Host": u.netloc.decode("ascii"),
@@ -259,7 +253,7 @@ def fetch_url(url: str) -> tuple[bytes, str]:
                 "GET",
                 target,
                 headers=headers,
-                extensions={"sni_hostname": u.host},
+                extensions={"sni_hostname": host},
                 max_bytes=limit,
                 deadline=remaining,
             )

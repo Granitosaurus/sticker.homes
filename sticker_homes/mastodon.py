@@ -153,6 +153,7 @@ class RemoteAccount:
     avatar_url: str
     profile_url: str
     created_at: str | None
+    partial: bool = False  # the profile couldn't be read: keep what we already have
 
 
 def safe_https_url(value: object, fallback: str = "") -> str:

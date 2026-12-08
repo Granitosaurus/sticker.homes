@@ -4,7 +4,7 @@ Build sticker collections ("homes") from your own PNGs plus a shared,
 admin-approved public library. Style each sticker (size, copies, filters, cut
 line), then export a print-ready A4 PDF that a scan-to-cut machine (ScanNCut
 Direct Cut) cuts in one pass. Homes can be made public and shared at
-`/user/<you@instance>/home/<name>`.
+`/user/<you@instance>/home/<name>` (Bluesky: `/user/<handle>/home/<name>`).
 
 It's the web version of `raven:~/projects/sticker-sheet`: the layout pipeline
 (`sticker_homes/pipeline.py`) is that tool's code with the CLI, Real-ESRGAN and
@@ -28,6 +28,8 @@ uv run homes --help
 
 Mastodon redirects back to `HOMES_BASE_URL/auth/callback`, so log in through
 `http://127.0.0.1:8000` on the same machine (see giveaway.quest's README).
+Bluesky works the same way: off https the app uses atproto's `http://localhost`
+development client, which redirects to `127.0.0.1`.
 
 ## Configuration
 
@@ -72,8 +74,10 @@ non-admins).
 
 ## How it fits together
 
-- **Users** log in with Mastodon (`read:accounts` only; the token is revoked
-  right after reading the profile and never stored).
+- **Users** log in with Mastodon (`read:accounts`) or Bluesky / any atproto
+  account (`atproto`, authentication only). Either way the token is revoked right
+  after login and never stored. The two give separate accounts. A Mastodon user is
+  `name@server`, a Bluesky user their handle (`homes admin grant you.bsky.social`).
 - **Stickers** are a user's entries for **images**. Images are content-addressed
   (`data/images/<sha[:2]>/<sha>.png` + `.webp` thumbnail) and shared between users
   who upload the same file. A sticker is `private` → `pending` (submitted, needs a

@@ -1,4 +1,4 @@
-"""Login with Mastodon (OAuth 2 authorization code flow with dynamic app registration)."""
+"""Login with Mastodon (OAuth 2 with dynamic app registration) or Bluesky (atproto OAuth)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from litestar.enums import RequestEncodingType
 from litestar.params import Body, FromQuery, QueryParameter
 from litestar.response import Redirect, Template
 
-from .. import db, mastodon, services
+from .. import bluesky, db, mastodon, services
 from ..web import flash, render, write_rate_limit
 
 Form = Annotated[dict[str, str], Body(media_type=RequestEncodingType.URL_ENCODED)]
@@ -42,7 +42,22 @@ def login_form(
         user=user,
         next=_safe_next(next),
         last_instance=request.session.get("last_instance", ""),
+        last_handle=request.session.get("last_handle", ""),
     )
+
+
+def _log_in(request: Request, user: dict, next_url: str | None) -> Redirect:
+    if user["banned"]:
+        flash(request, "This account is not allowed to use sticker.homes.", "error")
+        return Redirect("/")
+    request.session["user_id"] = user["id"]
+    flash(request, f"Welcome, {user['display_name']}!", "success")
+    return Redirect(_safe_next(next_url))
+
+
+def _expired(request: Request) -> Redirect:
+    flash(request, "Login was cancelled or the login link expired. Please try again.", "error")
+    return Redirect("/auth/login")
 
 
 @post("/login", sync_to_thread=True, middleware=write_rate_limit)
@@ -60,7 +75,7 @@ def login_start(request: Request, data: Form) -> Redirect:
     return Redirect(mastodon.authorize_url(app, state))
 
 
-@get("/callback", sync_to_thread=True)
+@get("/callback", sync_to_thread=True, middleware=write_rate_limit)
 def login_callback(
     request: Request,
     code: FromQuery[str | None] = None,
@@ -73,10 +88,9 @@ def login_callback(
         or not pending
         or not code
         or not oauth_state
-        or not secrets.compare_digest(oauth_state, pending["state"])
+        or not secrets.compare_digest(oauth_state.encode(), pending["state"].encode())
     ):
-        flash(request, "Login was cancelled or the login link expired. Please try again.", "error")
-        return Redirect("/auth/login")
+        return _expired(request)
     instance = pending["instance"]
     try:
         app = mastodon.get_or_register_app(instance)
@@ -90,12 +104,49 @@ def login_callback(
     except mastodon.MastodonError as exc:
         flash(request, str(exc), "error")
         return Redirect("/auth/login")
-    if user["banned"]:
-        flash(request, "This account is not allowed to use sticker.homes.", "error")
-        return Redirect("/")
-    request.session["user_id"] = user["id"]
-    flash(request, f"Welcome, {user['display_name']}!", "success")
-    return Redirect(_safe_next(pending.get("next")))
+    return _log_in(request, user, pending.get("next"))
+
+
+@post("/bluesky", sync_to_thread=True, middleware=write_rate_limit)
+def bluesky_start(request: Request, data: Form) -> Redirect:
+    next_url = _safe_next(data.get("next"))
+    try:
+        handle = bluesky.normalize_handle(data.get("handle", ""))
+        authorize_url, pending = bluesky.start(handle)
+    except bluesky.BlueskyError as exc:
+        flash(request, str(exc), "error")
+        return Redirect("/auth/login?" + urlencode({"next": next_url}))
+    request.session["bluesky"] = {**pending, "next": next_url}
+    request.session["last_handle"] = handle
+    return Redirect(authorize_url)
+
+
+@get("/bluesky/callback", sync_to_thread=True, middleware=write_rate_limit)
+def bluesky_callback(
+    request: Request,
+    code: FromQuery[str | None] = None,
+    oauth_state: Annotated[str | None, QueryParameter(name="state")] = None,
+    iss: FromQuery[str | None] = None,
+    error: FromQuery[str | None] = None,
+) -> Redirect:
+    pending = request.session.pop("bluesky", None)
+    if (
+        error
+        or not pending
+        or not code
+        or not oauth_state
+        or not secrets.compare_digest(oauth_state.encode(), pending["state"].encode())
+        or iss != pending["issuer"]
+    ):
+        return _expired(request)
+    try:
+        account = bluesky.finish(pending, code)
+    except bluesky.BlueskyError as exc:
+        flash(request, str(exc), "error")
+        return Redirect("/auth/login")
+    with db.connect() as conn:
+        user = services.upsert_user(conn, bluesky.INSTANCE, account)
+    return _log_in(request, user, pending.get("next"))
 
 
 @post("/logout", sync_to_thread=True)
@@ -105,4 +156,14 @@ def logout(request: Request) -> Redirect:
     return Redirect("/")
 
 
-router = Router(path="/auth", route_handlers=[login_form, login_start, login_callback, logout])
+router = Router(
+    path="/auth",
+    route_handlers=[
+        login_form,
+        login_start,
+        login_callback,
+        bluesky_start,
+        bluesky_callback,
+        logout,
+    ],
+)

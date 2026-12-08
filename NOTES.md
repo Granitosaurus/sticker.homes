@@ -140,6 +140,22 @@ Why things are the way they are. First iteration: 2026-12-06.
   is a residual risk. stork's egress firewall is the second layer.
 - Search is FTS5 (trigram) over name/tags/credit; likes are one row per (home|sticker, user).
 
+## Bluesky login (atproto OAuth, `bluesky.py`)
+
+- Public client, scope `atproto` only. The profile is read without the token from
+  Bluesky's public API, so we never need more. A confidential client would only
+  buy long sessions, which we don't keep.
+- No library: the Python atproto OAuth packages were at 0.1.0. PAR, PKCE and DPoP
+  are a few functions on `cryptography`. `dnspython` is for handle TXT records.
+- The client id is `<base_url>/oauth/client-metadata.json`, fetched by the user's
+  server. Cloudflare must not challenge that path.
+- `users.instance` is `atproto` and `remote_id` the DID, so a handle change or a
+  server move keeps the account. The handle is refreshed at each login only.
+- Handle -> DID -> DID document is checked both ways before redirecting, and the
+  token's `sub` must be that DID. Every request is pinned to a checked public IP
+  (`outbound.public_request`).
+- No account linking: Mastodon and Bluesky logins are separate users.
+
 ## Follow-ups
 
 - Deploy wiring on stork: the `giveaway-quest` treatment (compose unit, tag

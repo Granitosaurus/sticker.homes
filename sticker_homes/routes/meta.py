@@ -1,4 +1,4 @@
-"""Crawler-facing endpoints: robots.txt and a sitemap of public homes."""
+"""Machine-facing endpoints: robots.txt, the sitemap and the Bluesky OAuth client metadata."""
 
 from __future__ import annotations
 
@@ -6,8 +6,14 @@ from xml.sax.saxutils import escape
 
 from litestar import Response, get
 
-from .. import db, services
+from .. import bluesky, db, services
 from ..config import settings
+
+
+@get("/oauth/client-metadata.json", sync_to_thread=False)
+def oauth_client_metadata() -> dict:
+    """Fetched by a user's authorization server: the URL of this is our client id."""
+    return bluesky.client_metadata()
 
 
 @get("/robots.txt", sync_to_thread=False)

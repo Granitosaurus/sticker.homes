@@ -8,11 +8,12 @@ import json
 import re
 import shutil
 import sqlite3
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import db, generators, mastodon, pipeline, storage
+from . import bluesky, db, generators, mastodon, pipeline, storage
 from .config import settings
 
 # ----------------------------------------------------------------------- users
@@ -21,7 +22,9 @@ from .config import settings
 def upsert_user(conn: sqlite3.Connection, instance: str, account: mastodon.RemoteAccount) -> dict:
     """Create or refresh a user from their profile. The OAuth token is deliberately not kept."""
     ts = db.iso(db.now())
-    acct = f"{account.username}@{instance}".lower()
+    # Mastodon: user@server. Bluesky: the handle, which is already a domain name.
+    acct = account.username if instance == bluesky.INSTANCE else f"{account.username}@{instance}"
+    acct = acct.lower()
     # The acct is unique: a stale row that held this name (the account was renamed
     # or deleted and re-registered) gives it up.
     conn.execute(
@@ -29,6 +32,19 @@ def upsert_user(conn: sqlite3.Connection, instance: str, account: mastodon.Remot
         " WHERE acct = ? AND NOT (instance = ? AND remote_id = ?)",
         (acct, instance, account.remote_id),
     )
+    if account.partial:
+        known = conn.execute(
+            "SELECT display_name, avatar_url, account_created_at FROM users"
+            " WHERE instance = ? AND remote_id = ?",
+            (instance, account.remote_id),
+        ).fetchone()
+        if known:
+            account = replace(
+                account,
+                display_name=known["display_name"],
+                avatar_url=known["avatar_url"],
+                created_at=known["account_created_at"],
+            )
     conn.execute(
         """INSERT INTO users (instance, remote_id, acct, username, display_name, avatar_url,
                               profile_url, account_created_at, created_at, last_login_at)

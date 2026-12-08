@@ -2,12 +2,23 @@
 {% block title %}Log in · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="max-w-md mx-auto panel p-6 space-y-4 mt-6">
-  <h1 class="font-display text-3xl">Log in with Mastodon</h1>
+  <h1 class="font-display text-3xl">Log in</h1>
   <p class="text-sm text-base-content/75">
-    Type the server your account lives on. You'll approve {{ site_name }} there and come back here.
-    We only ask to <strong>read your public profile</strong> (name, avatar). {{ site_name }} never posts,
+    Use your Bluesky or Mastodon account. You'll approve {{ site_name }} there and come back here.
+    We only use your <strong>public profile</strong> (name, avatar). {{ site_name }} never posts,
     follows or messages as you, and the login token is thrown away right after.
   </p>
+  <form method="post" action="/auth/bluesky" class="space-y-3">
+    {{ csrf_input | safe }}
+    <input type="hidden" name="next" value="{{ next }}" />
+    <label class="floating-label">
+      <span>Your Bluesky handle</span>
+      <input name="handle" class="input w-full" required placeholder="you.bsky.social" value="{{ last_handle }}"
+             autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" />
+    </label>
+    <button class="btn btn-primary w-full btn-pop">Log in with Bluesky</button>
+  </form>
+  <div class="divider text-xs text-base-content/60">or</div>
   <form method="post" action="/auth/login" class="space-y-3">
     {{ csrf_input | safe }}
     <input type="hidden" name="next" value="{{ next }}" />
@@ -16,8 +27,9 @@
       <input name="instance" class="input w-full" required placeholder="mastodon.social" value="{{ last_instance }}"
              autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url" />
     </label>
-    <button class="btn btn-primary w-full btn-pop">Continue</button>
+    <button class="btn btn-primary w-full btn-pop">Log in with Mastodon</button>
   </form>
-  <p class="text-xs text-base-content/60">Works with Mastodon and most servers that speak its API (GoToSocial, Akkoma, …).</p>
+  <p class="text-xs text-base-content/60">Bluesky login works with any AT Protocol account. Mastodon login works with
+    most servers that speak its API (GoToSocial, Akkoma, …). The two make separate {{ site_name }} accounts.</p>
 </div>
 {% endblock %}
