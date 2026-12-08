@@ -10,3 +10,4 @@ sticker_homes/static/app.css
 .ruff_cache/
 result
 .direnv
+scripts/fetch_*.py
