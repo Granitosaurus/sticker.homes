@@ -336,6 +336,8 @@ def test_home_designs_sheets_export_and_public_page(client):
     logout(client)
     page = client.get("/user/alice@example.social/home/favourite-stickers")
     assert page.status_code == 200 and "Download PDF" in page.text and "Sheet 1" in page.text
+    assert "/auth/login?next=/user/alice@example.social/home/favourite-stickers" in page.text
+    assert ">Get</a>" in page.text and "print its 1 sheet" in page.text
     assert client.get(f"/img/{s['sha']}.webp").status_code == 200
     assert client.get(e["pdf"]).status_code == 200
     front = client.get("/").text

@@ -23,11 +23,18 @@
       <div class="flex flex-wrap items-center gap-2">
         {% if home.is_public and not home.hidden %}{{ like_button(home, liked, user) }}{% endif %}
         {% if is_owner %}<a class="btn btn-primary btn-pop" href="{{ home_url(home) }}/edit">Edit home</a>{% endif %}
+        {% if not user and home.is_public and not home.hidden %}
+        <a class="btn btn-primary btn-pop" href="/auth/login?next={{ path }}" title="Log in to copy this home to your collection and print its sheets">Get</a>
+        {% endif %}
         {% if user and not is_owner %}
         <form method="post" action="/homes/{{ home.id }}/clone">{{ csrf_input | safe }}<button class="btn btn-pop bg-base-100 text-base-content">Copy to my homes</button></form>
         {% endif %}
       </div>
     </header>
+
+    {% if not user and home.is_public and not home.hidden %}
+    <p class="mt-4 text-sm opacity-80"><a class="link font-semibold" href="/auth/login?next={{ path }}">Log in</a> to copy this home to your collection{% if cards %} and print its {{ cards | length }} sheet{{ 's' if cards | length != 1 }}{% endif %}.</p>
+    {% endif %}
 
     <div class="mt-8 grid grid-cols-3 min-[520px]:grid-cols-4 md:grid-cols-6 gap-5 tilt">
       {% for it in stickers %}
