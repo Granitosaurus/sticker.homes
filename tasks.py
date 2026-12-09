@@ -343,7 +343,9 @@ def backup(c):
             # whole tree beside the db snapshots; unchanged files are skipped.
             for sub in ("backups", "images"):
                 dest = shlex.quote(f"{base}/{sub}")
-                c.run(f"podman unshare rclone copy --immutable data/{sub} {dest} --quiet")
+                c.run(
+                    f"podman unshare rclone copy --immutable --fast-list data/{sub} {dest} --quiet"
+                )
 
 
 DOCKERFILE = ROOT / "Dockerfile"
