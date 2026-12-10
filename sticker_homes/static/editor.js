@@ -104,6 +104,24 @@
     const f = it.size / nativeMM(it);
     return f > 1.15 ? f : 0;
   }
+  // Slider range for sizes; the number box next to it takes anything in SIZE_MIN..SIZE_MAX.
+  const SIZE_MIN = 5, SIZE_MAX = 270, SLIDE_MIN = 15, SLIDE_MAX = 150;
+  const clampSize = (v, fallback) => Math.min(Math.max(+v || fallback, SIZE_MIN), SIZE_MAX);
+  function setSlider(el, size) {
+    el.min = Math.min(SLIDE_MIN, size);
+    el.max = Math.max(SLIDE_MAX, size);
+    el.value = size;
+  }
+  // A size slider and number box that follow each other. `live` runs on every
+  // step, `done` once the slider is let go or the typed value is committed.
+  function bindSize(range, num, item, live, done) {
+    setSlider(range, item().size);
+    num.value = item().size;
+    range.oninput = () => { item().size = +range.value; num.value = range.value; live(); };
+    num.oninput = () => { item().size = clampSize(num.value, item().size); setSlider(range, item().size); live(); };
+    range.onchange = done;
+    num.onchange = () => { num.value = item().size; done(); };
+  }
   const thumbURL = sha => `/img/${sha}.webp`;
   const previewURL = it => `/api/preview?d=${encodeURIComponent(JSON.stringify({sticker: it.sticker, size: it.size, fx: it.fx, border: it.border}))}`;
 
@@ -112,7 +130,7 @@
     const q = $("q").value.toLowerCase();
     const list = state.lib.filter(s => !q || s.name.toLowerCase().includes(q) || (s.tags || "").includes(q));
     const n = {};
-    for (const it of state.cart) n[it.sticker] = (n[it.sticker] || 0) + it.count;
+    for (const it of state.cart) n[it.sticker] = (n[it.sticker] || 0) + 1;
     $("libnote").innerHTML = state.lib.length ? ""
       : `This home has no stickers yet. <a class="link" href="${esc(root.dataset.homeEdit)}">Add some</a> first.`;
     const g = $("grid");
@@ -132,14 +150,19 @@
     }));
   }
   function newItem(s) {
-    return {id: uid(), sticker: s.id, name: s.name, sha: s.sha, w: s.w, h: s.h, size: state.defsize, count: 1,
+    return {id: uid(), sticker: s.id, name: s.name, sha: s.sha, w: s.w, h: s.h, size: state.defsize,
             fx: {...FXD}, border: {...BD}, usable: true};
   }
 
-  // --- cart
+  // --- cart: one row per printed copy ("duplicate" is how you get more)
+  const copyOf = it => ({...it, id: uid(), fx: {...it.fx}, border: {...it.border}});
+  function subline(it) {
+    const label = [fxLabel(it.fx), borderLabel(it.border)].filter(Boolean).join(" · ") || "original";
+    const soft = softness(it);
+    return `${it.usable ? "" : `<span class="text-error">no longer available · </span>`}${soft ? `<span class="text-warning">soft ×${soft.toFixed(1)} · </span>` : ""}${esc(label)}`;
+  }
   function paintCart() {
-    const total = state.cart.reduce((a, i) => a + i.count, 0);
-    $("carthead").textContent = total ? `On this sheet · ${total}` : "On this sheet";
+    $("carthead").textContent = state.cart.length ? `On this sheet · ${state.cart.length}` : "On this sheet";
     const c = $("cart");
     if (!state.cart.length) {
       c.innerHTML = `<div class="text-sm text-base-content/60 py-6 text-center">Click a sticker to add it with effects and a cut line, or + to add it as is. The same sticker can go in several times with different settings.</div>`;
@@ -147,39 +170,36 @@
     }
     c.replaceChildren(...state.cart.map(it => {
       const el = document.createElement("div");
-      el.className = "cart-item p-1 rounded-xl border-2 border-base-300 hover:border-base-content" + (it.usable ? "" : " unusable");
-      const label = [fxLabel(it.fx), borderLabel(it.border)].filter(Boolean).join(" · ") || "original";
-      const soft = softness(it);
+      el.className = "cart-item p-1.5 rounded-xl border-2 border-base-300 hover:border-base-content" + (it.usable ? "" : " unusable");
       el.innerHTML = `
         <div class="cart-thumb checker" title="Edit"><img src="${previewURL(it)}" alt=""></div>
         <div class="min-w-0 cursor-pointer txt" title="Edit ${esc(it.name)}">
           <div class="font-semibold text-sm truncate">${esc(it.name)}</div>
-          <div class="text-xs text-base-content/60 truncate">${it.usable ? "" : `<span class="text-error">no longer available · </span>`}${soft ? `<span class="text-warning">soft ×${soft.toFixed(1)} · </span>` : ""}${esc(label)}</div>
-        </div>
-        <div class="flex items-center gap-1 text-xs text-base-content/60 whitespace-nowrap">
-          <input type="number" class="input input-xs w-14 size" min="5" max="270" step="1" value="${it.size}" title="Longest side, mm">mm
-          ×<input type="number" class="input input-xs w-12 cnt" min="1" max="99" step="1" value="${it.count}" title="Copies">
+          <div class="text-xs text-base-content/60 truncate sub">${subline(it)}</div>
         </div>
         <div class="flex">
-          <button class="btn btn-ghost btn-xs btn-square dup" title="Duplicate">⧉</button>
-          <button class="btn btn-ghost btn-xs btn-square rm" title="Remove">✕</button>
+          <button class="btn btn-ghost btn-sm btn-square dup" title="Duplicate" aria-label="Duplicate">⧉</button>
+          <button class="btn btn-ghost btn-sm btn-square rm" title="Remove" aria-label="Remove">✕</button>
+        </div>
+        <div class="cart-size">
+          <input type="range" class="range range-xs range-primary flex-1 min-w-0" step="1" aria-label="Size of ${esc(it.name)}">
+          <input type="number" class="input input-xs w-14 size-num" min="${SIZE_MIN}" max="${SIZE_MAX}" step="1" title="Longest side, mm" aria-label="Size of ${esc(it.name)} in mm">
+          <span class="text-xs text-base-content/60">mm</span>
         </div>`;
-      el.querySelector(".size").oninput = e => { it.size = Math.min(Math.max(+e.target.value || it.size, 5), 270); save(); };
-      el.querySelector(".size").onchange = () => paintCart();
-      el.querySelector(".cnt").oninput = e => { it.count = Math.min(Math.max(+e.target.value || 1, 1), 99); save(); paintGrid(); paintCartHead(); };
+      const thumb = el.querySelector(".cart-thumb img");
+      // The preview is only re-rendered once the size settles: the server rate limits it.
+      bindSize(el.querySelector("[type=range]"), el.querySelector(".size-num"), () => it, save, () => {
+        el.querySelector(".sub").innerHTML = subline(it);
+        thumb.src = previewURL(it);
+      });
       el.querySelector(".cart-thumb").onclick = el.querySelector(".txt").onclick = () => openEditor(it);
-      el.querySelector(".dup").onclick = () => { state.cart.splice(state.cart.indexOf(it) + 1, 0, {...it, id: uid(), fx: {...it.fx}, border: {...it.border}}); changed(); };
+      el.querySelector(".dup").onclick = () => { state.cart.splice(state.cart.indexOf(it) + 1, 0, copyOf(it)); changed(); };
       el.querySelector(".rm").onclick = () => { state.cart.splice(state.cart.indexOf(it), 1); changed(); };
       // The server refuses previews while it's busy (429): try again shortly.
-      const thumb = el.querySelector(".cart-thumb img");
       let tries = 0;
       thumb.onerror = () => { if (++tries <= 5) setTimeout(() => { thumb.src = previewURL(it); }, 1500 * tries); };
       return el;
     }));
-  }
-  function paintCartHead() {
-    const total = state.cart.reduce((a, i) => a + i.count, 0);
-    $("carthead").textContent = total ? `On this sheet · ${total}` : "On this sheet";
   }
   function changed() { save(); paintCart(); paintGrid(); }
 
@@ -191,10 +211,22 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flush, 600);
   }
+  // The server stores entries with a copy count (max 99): merge identical neighbours.
+  function grouped(cart) {
+    const out = [];
+    let last = null;
+    for (const {sticker, size, fx, border} of cart) {
+      const key = JSON.stringify([sticker, size, fx, border]);
+      if (key === last && out.at(-1).count < 99) out.at(-1).count++;
+      else out.push({sticker, size, fx, border, count: 1});
+      last = key;
+    }
+    return out;
+  }
   async function flush() {
     if (saving) { saveTimer = setTimeout(flush, 300); return; }
     saving = true; dirty = false;
-    const items = state.cart.map(({sticker, size, count, fx, border}) => ({sticker, size, count, fx, border}));
+    const items = grouped(state.cart);
     const r = await api("PUT", `/api/sheets/${SHEET}/items`, {items, options: state.opts});
     saving = false;
     if (r.error) { $("savestate").innerHTML = `<span class="text-error">not saved: ${esc(r.error)}</span>`; return; }
@@ -210,7 +242,7 @@
     ed = {item: existing, d: {...src, fx: {...FXD, ...src.fx}, border: {...BD, ...src.border}}};
     $("edname").textContent = src.name;
     $("edimg").removeAttribute("src");
-    $("edsize").value = ed.d.size; $("edcount").value = ed.d.count;
+    bindSize($("edsizerange"), $("edsize"), () => ed.d, paintEditor, () => {});
     $("edok").textContent = existing ? "Save changes" : "Add to sheet";
     $("edcopy").style.display = existing ? "" : "none";
     $("presets").replaceChildren(...PRESETS.map(([name, p]) => {
@@ -287,8 +319,6 @@
     }
     for (const b of document.querySelectorAll("[data-tog]")) b.onclick = () => { ed.d.fx[b.dataset.tog] = !ed.d.fx[b.dataset.tog]; paintEditor(); };
     $("fx_invert").onchange = e => { ed.d.fx.invert = e.target.checked; paintEditor(); };
-    $("edsize").oninput = e => { ed.d.size = Math.min(Math.max(+e.target.value || ed.d.size, 5), 270); paintEditor(); };
-    $("edcount").oninput = e => { ed.d.count = Math.min(Math.max(+e.target.value || 1, 1), 99); };
     $("edreset").onclick = () => { ed.d.fx = {...FXD}; ed.d.border = {...BD}; paintEditor(); };
     $("edcancel").onclick = () => $("ed").close();
     $("edok").onclick = () => {
@@ -377,7 +407,8 @@
     if (r.error) return status(esc(r.error), "err");
     state.lib = r.library; state.limits = r.limits; state.opts = r.options;
     for (const s of r.library) state.byId[s.id] = s;
-    state.cart = r.items.map(it => ({...it, id: uid(), fx: {...FXD, ...it.fx}, border: {...BD, ...it.border}}));
+    state.cart = r.items.flatMap(({count, ...it}) =>
+      Array.from({length: count}, () => copyOf({...it, fx: {...FXD, ...it.fx}, border: {...BD, ...it.border}})));
     buildControls(); bindOpts(); paintGrid(); paintCart();
     showExport(r.export);
   }

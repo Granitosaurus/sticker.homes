@@ -66,9 +66,10 @@
           <h3 class="font-display text-2xl truncate" id="edname"></h3>
           <div class="ed-stage checker"><img id="edimg" alt="" /></div>
           <div id="edinfo" class="text-xs text-base-content/70"></div>
-          <div class="flex flex-wrap gap-4">
-            <label class="flex items-center gap-2 text-sm">Size <input type="number" id="edsize" min="5" max="270" step="1" class="input input-sm w-20" /> mm</label>
-            <label class="flex items-center gap-2 text-sm">Copies <input type="number" id="edcount" min="1" max="99" step="1" class="input input-sm w-16" /></label>
+          <div class="flex items-center gap-2 text-sm">
+            <label for="edsizerange">Size</label>
+            <input type="range" id="edsizerange" step="1" class="range range-xs range-primary flex-1 min-w-0" />
+            <input type="number" id="edsize" min="5" max="270" step="1" class="input input-sm w-16 size-num" aria-label="Size in mm" /> mm
           </div>
           <div id="edsoft" class="text-xs"></div>
         </div>
