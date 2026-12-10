@@ -16,6 +16,7 @@ the browser preview's CSS filters must match `apply_fx` exactly.
 import heapq
 import math
 import os
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -699,18 +700,25 @@ class Nester:
         self.commit(self.pages[-1], i, spot)
 
     def fill(self, counts):
-        """Top up the last page: each time, place whichever sticker sits best.
+        """Top up the last page with extra copies, shared out evenly.
 
-        Candidates wait in a queue ordered by their last known score, nudged
-        toward the design with the fewest copies. Neither part can go up, so only
-        the candidate at the front ever needs to be brought up to date.
+        The next copy goes to the design that has had the fewest extras for the
+        number asked for; among equals the biggest goes first, while there is
+        still room for it, at its best spot. A design that no longer fits drops
+        out and the others carry on into the gaps.
+
+        Candidates wait in a queue in that order. A candidate can only move back
+        (more copies, a worse spot), so only the one at the front ever needs to
+        be brought up to date.
         """
         pg = self.pages[-1]
+        requested, area = self.ctx["requested"], self.ctx["area"]
         queue = []
 
         def push(i, k, v, spot):
             # (i, k) breaks ties: earliest design, then earliest angle.
-            heapq.heappush(queue, (0.02 * counts[i] - spot[0], i, k, counts[i], v))
+            share = counts[i] / requested[i]
+            heapq.heappush(queue, (share, -area[i], -spot[0], i, k, counts[i], v))
 
         for i in range(len(self.ctx["variants"])):
             for k, v in enumerate(self.variants(i)):
@@ -720,7 +728,7 @@ class Nester:
                 if known:
                     push(i, k, v, known)
         while queue:
-            _, i, k, count, v = heapq.heappop(queue)
+            *_, i, k, count, v = heapq.heappop(queue)
             spot = self._spots[pg, i, v.angle]
             if not self.is_free(pg, v, spot):
                 spot = self.search(pg, i, v)
@@ -753,8 +761,12 @@ def run_strategy(strategy):
         if n.angles != ctx["all_angles"]:
             n.angles, n._uniq = ctx["all_angles"], {}
             n.fill(counts)
-    items = sum(len(p.items) for p in n.pages)
-    key = (len(n.pages), -items, n.pages[-1].bottom)
+    placed = Counter(item[0] for p in n.pages for item in p.items)
+    # Fewest pages, then the most paper used, where each further copy of a design
+    # is worth less than the one before: so not "whoever repeats the smallest most".
+    # (Without fill every layout places the same copies and this ties.)
+    worth = sum(ctx["area"][i] * math.sqrt(c / ctx["requested"][i]) for i, c in placed.items())
+    key = (len(n.pages), -worth, n.pages[-1].bottom)
     return key, label, [p.items for p in n.pages]
 
 
@@ -792,6 +804,8 @@ def nest(stickers, opts: Options):
         margin=math.ceil(opts.margin / cell),
         cell_mm=cell,
         order=order,
+        requested=[n for _, n in stickers],
+        area=[int(s.shape.sum()) for s in uniq],
         fill=opts.fill,
         all_angles=all_angles,
     )
@@ -802,8 +816,8 @@ def nest(stickers, opts: Options):
     good = [r for r in results if r[0] is not None]
     if not good:
         raise LayoutError(f"{uniq[results[0][2]].name} is too big for A4 with these margins")
-    for key, label, _ in sorted(good, key=lambda r: r[0]):
-        log(f"  {-key[1]:3d} stickers on {key[0]} page(s)  {label}")
+    for key, label, pages in sorted(good, key=lambda r: r[0]):
+        log(f"  {sum(map(len, pages)):3d} stickers on {key[0]} page(s)  {label}")
     key, label, pages = min(good, key=lambda r: r[0])
     log(f"  -> using: {label}")
     return [[(uniq[i], a, x, y) for i, a, x, y in items] for items in pages]
