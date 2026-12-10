@@ -310,8 +310,13 @@ def test_home_designs_sheets_export_and_public_page(client):
     pdf = client.get(e["pdf"])
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
     assert "favourite-stickers-sheet-1.pdf" in pdf.headers["content-disposition"]
-    # unchanged sheet re-uses the build
-    assert client.post(f"/api/sheets/{sheet_id}/export", headers=hdr).json()["id"] == e["id"]
+    # an unchanged sheet is built again; a repeat click while it's pending isn't
+    again = client.post(f"/api/sheets/{sheet_id}/export", headers=hdr).json()
+    assert again["id"] != e["id"] and again["status"] == "queued"
+    assert client.post(f"/api/sheets/{sheet_id}/export", headers=hdr).json()["id"] == again["id"]
+    assert anyio.run(render.run_next_export) == again["id"]
+    e = client.get(f"/api/exports/{again['id']}").json()
+    assert e["status"] == "done", e
     # a second sheet starts independent; duplicate + rename + delete work
     dup = client.post(f"/api/sheets/{sheet_id}/duplicate", headers=hdr).json()["id"]
     client.patch(f"/api/sheets/{dup}", json={"title": "Big ones"}, headers=hdr)

@@ -173,7 +173,7 @@ CREATE INDEX IF NOT EXISTS sheet_items_sticker ON sheet_items (sticker_id);
 
 -- PDF builds. Queued by the editor, run one at a time by the background loop
 -- in a subprocess (render.py). `spec_hash` is the hash of everything that
--- affects the output, so an unchanged sheet re-uses its last build.
+-- affects the output, used to tell whether a build is out of date.
 CREATE TABLE IF NOT EXISTS exports (
     id          INTEGER PRIMARY KEY,
     sheet_id    INTEGER NOT NULL REFERENCES sheets(id) ON DELETE CASCADE,

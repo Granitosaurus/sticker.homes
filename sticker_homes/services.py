@@ -1400,13 +1400,15 @@ def request_export(conn: sqlite3.Connection, user: dict, sheet_id: int) -> dict:
     if not spec["items"]:
         raise InputError("Add at least one sticker first.")
     h = spec_hash(spec)
-    same = conn.execute(
+    # A finished build is never re-used: the same sheet can render differently
+    # after a release. Only a repeat click on a pending one gets it back.
+    pending = conn.execute(
         """SELECT * FROM exports WHERE sheet_id = ? AND spec_hash = ?
-           AND status IN ('queued', 'running', 'done') ORDER BY id DESC LIMIT 1""",
+           AND status IN ('queued', 'running') ORDER BY id DESC LIMIT 1""",
         (sheet["id"], h),
     ).fetchone()
-    if same:
-        return same
+    if pending:
+        return pending
     active = conn.execute(
         "SELECT COUNT(*) AS n FROM exports WHERE user_id = ? AND status IN ('queued', 'running')",
         (user["id"],),

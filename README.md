@@ -88,8 +88,8 @@ non-admins).
   server re-validates and clamps every value with the pipeline's limits.
 - **Exports** are queued (`POST /api/sheets/<id>/export`) and built one at a time
   by the app's background loop in a **subprocess** (`python -m sticker_homes.render`)
-  with a timeout and an address-space limit. Results are keyed by a hash of
-  everything that affects the PDF, so an unchanged sheet re-uses its last build.
+  with a timeout and an address-space limit. Every request builds afresh; a hash
+  of everything that affects the PDF marks builds that are out of date.
   The newest build per sheet is kept; older ones are pruned after 14 days.
 - **Public homes** show all their stickers, including the owner's private ones
   (by design, see NOTES.md), and offer each sheet's last built PDF to anyone.
