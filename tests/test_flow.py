@@ -892,3 +892,19 @@ def test_contour_border_draws_no_line_inside_the_sticker(mouth):
     dark = (middle[..., 3] > 128) & (middle[..., :3].max(axis=-1) < 128)
     assert not dark.any()
     assert out.shape[h // 2, w // 2]  # nothing else gets nested in the pocket
+
+
+def test_fill_shares_the_page_instead_of_repeating_the_smallest():
+    from sticker_homes import pipeline
+
+    opts = pipeline.Options(fill=True, angle_step=90, workers=2)
+    art = Image.new("RGBA", (400, 400), (255, 0, 0, 255))
+    stickers = [
+        (pipeline.prepare(pipeline.Spec(name=n, path=None, size_mm=mm, count=1), opts, img=art), 1)
+        for n, mm in (("big", 60), ("small", 20))
+    ]
+    [page] = pipeline.nest(stickers, opts)
+    placed = [st.name for st, *_ in page]
+    # Rounds of one each while both fit; only then do small ones take the gaps.
+    assert placed.count("big") >= 5
+    assert placed.count("small") < 3 * placed.count("big")
