@@ -2,8 +2,10 @@ import json
 import re
 import sqlite3
 
+import numpy as np
 import pytest
 from conftest import csrf, login_as, logout, make_user, png_bytes, upload
+from PIL import Image
 
 from sticker_homes import db, render, services, storage
 from sticker_homes.config import settings
@@ -867,3 +869,26 @@ def test_old_builds_are_trimmed_to_the_quota(client, monkeypatch):
     with db.connect() as conn:
         assert services.trim_exports(conn, user["id"]) == 2
     assert [(settings.export_dir / str(i)).exists() for i in ids] == [False, False, True]
+
+
+@pytest.mark.parametrize("mouth", [0, 15, 25])
+def test_contour_border_draws_no_line_inside_the_sticker(mouth):
+    from PIL import ImageDraw
+
+    from sticker_homes import pipeline
+
+    # A thick C: the 3 mm offset closes over its mouth, leaving a pocket inside.
+    art = Image.new("RGBA", (500, 500), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(art)
+    draw.ellipse((0, 0, 499, 499), fill=(255, 0, 0, 255))
+    draw.ellipse((100, 100, 399, 399), fill=(0, 0, 0, 0))
+    draw.rectangle((250, 250 - mouth, 499, 250 + mouth), fill=(0, 0, 0, 0))
+    spec = pipeline.Spec(name="c", path=None, size_mm=50, count=1, border={"offset": 3})
+    out = pipeline.prepare(spec, pipeline.Options(), img=art)
+
+    px = np.asarray(out.image)
+    h, w = out.shape.shape
+    middle = px[h // 4 : 3 * h // 4, w // 4 : 3 * w // 4]
+    dark = (middle[..., 3] > 128) & (middle[..., :3].max(axis=-1) < 128)
+    assert not dark.any()
+    assert out.shape[h // 2, w // 2]  # nothing else gets nested in the pocket

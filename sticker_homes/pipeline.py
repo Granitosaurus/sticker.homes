@@ -411,6 +411,11 @@ def border_field(
     if b["shape"] == "contour":
         solid = one_piece(art, join_px, max_join)
         g = ndimage.distance_transform_edt(~solid) - off
+        # Only the outside gets cut. Growing by the offset can close over a bay
+        # in the art and leave a pocket with its own line, so fill those, along
+        # with slits too narrow (< 2 mm) for the blade to follow.
+        filled = ndimage.binary_fill_holes(close(g <= 0, px_per_mm))
+        g = np.minimum(g, signed_dist(filled))
     elif b["shape"] == "circle":
         from scipy.spatial import ConvexHull
 
