@@ -104,12 +104,15 @@
     const f = it.size / nativeMM(it);
     return f > 1.15 ? f : 0;
   }
-  // Slider range for sizes; the number box next to it takes anything in SIZE_MIN..SIZE_MAX.
-  const SIZE_MIN = 5, SIZE_MAX = 270, SLIDE_MIN = 15, SLIDE_MAX = 150;
+  // The size slider moves in steps of 10 mm; the number box next to it takes
+  // anything in SIZE_MIN..SIZE_MAX.
+  const SIZE_MIN = 5, SIZE_MAX = 270, SLIDE_MIN = 10, SLIDE_MAX = 150, SLIDE_STEP = 10;
   const clampSize = (v, fallback) => Math.min(Math.max(+v || fallback, SIZE_MIN), SIZE_MAX);
   function setSlider(el, size) {
-    el.min = Math.min(SLIDE_MIN, size);
-    el.max = Math.max(SLIDE_MAX, size);
+    // An in-between size shows at the nearest step; the number box has the exact one.
+    el.min = SLIDE_MIN;
+    el.max = Math.max(SLIDE_MAX, Math.ceil(size / SLIDE_STEP) * SLIDE_STEP);
+    el.step = SLIDE_STEP;
     el.value = size;
   }
   // A size slider and number box that follow each other. `live` runs on every
@@ -182,7 +185,7 @@
           <button class="btn btn-ghost btn-sm btn-square rm" title="Remove" aria-label="Remove">✕</button>
         </div>
         <div class="cart-size">
-          <input type="range" class="range range-xs range-primary flex-1 min-w-0" step="1" aria-label="Size of ${esc(it.name)}">
+          <input type="range" class="range range-xs range-primary flex-1 min-w-0" aria-label="Size of ${esc(it.name)}">
           <input type="number" class="input input-xs w-14 size-num" min="${SIZE_MIN}" max="${SIZE_MAX}" step="1" title="Longest side, mm" aria-label="Size of ${esc(it.name)} in mm">
           <span class="text-xs text-base-content/60">mm</span>
         </div>`;
