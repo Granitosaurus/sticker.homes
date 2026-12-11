@@ -22,7 +22,9 @@
           <h2 class="font-display text-xl flex-1" id="homehead">In this home</h2>
           <button class="btn btn-xs" id="removeall">Remove all</button>
         </div>
-        <div id="members" class="flex flex-wrap gap-1.5 max-h-44 overflow-auto"></div>
+        <div id="members" class="flex flex-wrap gap-1.5 max-h-44 overflow-auto p-1 -m-1" role="list" aria-describedby="orderhint"></div>
+        <p id="orderhint" class="text-xs text-base-content/60 mt-2 hidden">Drag to change the order (on a phone, press and hold first). Your home's page shows them in this order.</p>
+        <span id="orderstatus" class="sr-only" role="status"></span>
       </section>
       <section class="panel p-4">
         <div class="flex items-center gap-2 mb-3">

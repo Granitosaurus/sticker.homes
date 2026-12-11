@@ -968,7 +968,7 @@ def set_sticker_like(conn: sqlite3.Connection, user: dict, sticker_id: int, like
 
 
 def home_stickers(conn: sqlite3.Connection, home_id: int) -> list[dict]:
-    """The designs in a home, in the order they were added."""
+    """The designs in a home, in the owner's order (new ones go at the end)."""
     return conn.execute(
         STICKER_SELECT
         + " JOIN home_stickers hs ON hs.sticker_id = s.id WHERE hs.home_id = ?"
@@ -1033,6 +1033,30 @@ def remove_home_stickers(conn: sqlite3.Connection, user: dict, home_id: int, ids
     if n:
         _touch_home(conn, home["id"])
     return n
+
+
+def reorder_home_stickers(conn: sqlite3.Connection, user: dict, home_id: int, ids: object) -> None:
+    """Put a home's designs in the given order (the home page and new sheets follow it).
+
+    `ids` lists sticker ids in their new order. Ids not in the home are ignored;
+    designs it leaves out (e.g. added from another tab meanwhile) keep their
+    relative order after the listed ones. Positions are rewritten as 0..n-1.
+    """
+    home = owned_home(conn, user, home_id)
+    if not isinstance(ids, list) or len(ids) > MAX_HOME_STICKERS:
+        raise InputError("Bad request.")
+    current = [s["id"] for s in home_stickers(conn, home["id"])]
+    have = set(current)
+    wanted = [i for i in dict.fromkeys(i for i in ids if type(i) is int) if i in have]
+    listed = set(wanted)
+    order = wanted + [i for i in current if i not in listed]
+    if order == current:
+        return
+    conn.executemany(
+        "UPDATE home_stickers SET pos = ? WHERE home_id = ? AND sticker_id = ?",
+        [(pos, home["id"], sid) for pos, sid in enumerate(order)],
+    )
+    _touch_home(conn, home["id"])
 
 
 def _touch_home(conn: sqlite3.Connection, home_id: int) -> None:

@@ -203,7 +203,7 @@ def home_stickers(
     home_id: FromPath[int],
     data: Annotated[dict[str, Any], Body()],
 ) -> Response:
-    """Add and/or remove designs: {add: [ids], remove: [ids]}."""
+    """Add, remove and/or reorder designs: {add: [ids], remove: [ids], order: [ids]}."""
     try:
         with db.connect() as conn:
             problems: list[str] = []
@@ -211,6 +211,8 @@ def home_stickers(
                 services.remove_home_stickers(conn, user, home_id, data["remove"])
             if data.get("add"):
                 _, problems = services.add_home_stickers(conn, user, home_id, data["add"])
+            if "order" in data:
+                services.reorder_home_stickers(conn, user, home_id, data["order"])
             home = services.owned_home(conn, user, home_id)
             state = _home_state(conn, user, home)
         return Response({**state, "problems": problems})
