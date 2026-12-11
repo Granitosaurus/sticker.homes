@@ -1,0 +1,30 @@
+{# The "sticker detail" popup, shared by every page that lists stickers. Include it once, then
+   give each clickable link `data-detail="{{ sticker_detail(s) | tojson | forceescape }}"`.
+   Without JavaScript the link just opens the image. Filled in by static/sticker-detail.js. #}
+<dialog id="stickerdetail" class="modal" aria-labelledby="sdname">
+  <div class="modal-box max-w-3xl p-0 panel">
+    <div class="p-4 sm:p-5 grid md:grid-cols-[minmax(0,1fr)_15rem] gap-4">
+      <div class="sd-stage checker"><img class="die-cut" data-sd="img" alt="" /></div>
+      <div class="flex flex-col gap-3 min-w-0">
+        <div class="flex items-start gap-2">
+          <h3 id="sdname" class="font-display text-2xl break-words flex-1 min-w-0" data-sd="name"></h3>
+          <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost" aria-label="Close">✕</button></form>
+        </div>
+        <dl class="text-sm space-y-2">
+          <div data-sd-row="credit"><dt class="text-base-content/60 text-xs">Credit</dt><dd class="break-words" data-sd="credit"></dd></div>
+          <div data-sd-row="owner"><dt class="text-base-content/60 text-xs">Shared by</dt><dd><a class="link break-all" data-sd="owner"></a></dd></div>
+          <div data-sd-row="license"><dt class="text-base-content/60 text-xs">Licence</dt><dd><span class="font-semibold" data-sd="license"></span><span class="block text-xs text-base-content/70" data-sd="terms"></span></dd></div>
+          <div data-sd-row="size"><dt class="text-base-content/60 text-xs">Image size</dt><dd data-sd="size"></dd></div>
+        </dl>
+        <div class="flex flex-wrap gap-1" data-sd="tags"></div>
+        <div class="flex flex-col gap-2 mt-auto pt-2">
+          <a class="btn btn-sm btn-primary btn-pop" data-sd="library">View in library</a>
+          <button type="button" class="btn btn-sm btn-pop bg-base-100" data-sd="copy">Copy link</button>
+          <a class="btn btn-sm btn-pop bg-base-100" data-sd="full" target="_blank" rel="noopener">Open full size ↗</a>
+        </div>
+      </div>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+<script src="/static/sticker-detail.js?v={{ version }}" defer></script>

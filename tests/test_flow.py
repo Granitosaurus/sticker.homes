@@ -913,3 +913,45 @@ def test_fill_shares_the_page_instead_of_repeating_the_smallest():
     # Rounds of one each while both fit; only then do small ones take the gaps.
     assert placed.count("big") >= 5
     assert placed.count("small") < 3 * placed.count("big")
+
+
+def test_sticker_detail_and_library_link(client):
+    alice = make_user()
+    login_as(client, alice)
+    shared = upload(client, ("shared.png", png_bytes()))["added"][0]
+    mine = upload(client, ("secret.png", png_bytes((0, 0, 255, 255))))["added"][0]
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE stickers SET status = 'public', tags = 'cat' WHERE id = ?", (shared["id"],)
+        )
+        home = services.create_home(conn, alice, "Show")
+        services.add_home_stickers(conn, alice, home["id"], [shared["id"], mine["id"]])
+        services.update_home(
+            conn,
+            alice,
+            home["id"],
+            title="Show",
+            blurb="",
+            theme="meadow",
+            emoji="",
+            is_public=True,
+        )
+        details = {
+            s["id"]: services.sticker_detail(s) for s in services.home_stickers(conn, home["id"])
+        }
+    # a licence and library link are only offered for stickers that are in the library
+    assert details[shared["id"]]["public"] and details[shared["id"]]["license"] == "CC0"
+    assert not details[mine["id"]]["public"] and details[mine["id"]]["license"] == ""
+
+    logout(client)
+    page = client.get("/user/alice@example.social/home/show").text
+    assert page.count("data-detail=") == 2 and 'id="stickerdetail"' in page
+
+    page = client.get(f"/library?sticker={shared['id']}").text
+    assert "sticker-tile highlight" in page
+    # shown even when the current search wouldn't list it
+    assert "sticker-tile highlight" in client.get(f"/library?q=zzzz&sticker={shared['id']}").text
+    # a private or unknown sticker is never pulled into the library
+    for sid in (mine["id"], 999999):
+        page = client.get(f"/library?sticker={sid}").text
+        assert "sticker-tile highlight" not in page and "secret" not in page

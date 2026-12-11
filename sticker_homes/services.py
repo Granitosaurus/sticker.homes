@@ -211,6 +211,15 @@ def get_sticker(conn: sqlite3.Connection, sticker_id: int) -> dict | None:
     return conn.execute(STICKER_SELECT + " WHERE s.id = ?", (sticker_id,)).fetchone()
 
 
+def library_sticker(conn: sqlite3.Connection, sticker_id: int) -> dict | None:
+    """The sticker, if it's in the public library."""
+    return conn.execute(
+        STICKER_SELECT
+        + " WHERE s.id = ? AND s.status = 'public' AND s.hidden = 0 AND u.banned = 0",
+        (sticker_id,),
+    ).fetchone()
+
+
 def can_use(sticker: dict | None, user: dict | None) -> bool:
     """May `user` put this sticker in their home / build it into a sheet?"""
     if not sticker or not user or sticker["hidden"] or sticker["owner_banned"]:
@@ -605,6 +614,26 @@ def sticker_json(s: dict, user: dict | None) -> dict:
         "owner": s["owner_acct"],
         "likes": s["like_count"],
         "mine": bool(user) and s["owner_id"] == user["id"],
+    }
+
+
+def sticker_detail(s: dict) -> dict:
+    """What the sticker popup shows. Embedded in public pages, so nothing private."""
+    public = s["status"] == "public" and not s["hidden"] and not s["owner_banned"]
+    # A licence is only an offer to others once the sticker is shared in the library.
+    label, terms = LICENSES.get(s["license"], ("", "")) if public else ("", "")
+    return {
+        "id": s["id"],
+        "name": s["name"],
+        "sha": s["image_sha"],
+        "w": s["width"],
+        "h": s["height"],
+        "credit": s["credit"],
+        "owner": s["owner_acct"],
+        "tags": s["tags"].split(),
+        "license": label,
+        "terms": terms,
+        "public": public,
     }
 
 

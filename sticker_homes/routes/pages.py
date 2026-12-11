@@ -94,10 +94,18 @@ def library_page(
     tab: FromQuery[str] = "public",
     q: FromQuery[str] = "",
     sort: FromQuery[str] = "",
+    sticker: FromQuery[int] = 0,
 ) -> Template:
     scope = "mine" if tab == "mine" and user else "public"
+    highlight = 0
     with db.read() as conn:
         stickers = services.library(conn, user, scope, q, sort=sort)
+        # ?sticker=<id> points at one library sticker; show it even if the list doesn't reach it.
+        if sticker and scope == "public":
+            found = next((s for s in stickers if s["id"] == sticker), None)
+            if not found and (found := services.library_sticker(conn, sticker)):
+                stickers = [found, *stickers]
+            highlight = sticker if found else 0
         use = services.usage(conn, user) if user else None
         liked = services.liked_sticker_ids(conn, user, [s["id"] for s in stickers])
     return render(
@@ -106,6 +114,7 @@ def library_page(
         liked=liked,
         user=user,
         stickers=stickers,
+        highlight=highlight,
         scope=scope,
         q=q,
         usage=use,

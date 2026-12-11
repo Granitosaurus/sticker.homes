@@ -152,6 +152,8 @@ body {
   transition: border-color 0.1s, transform 0.12s;
 }
 .sticker-tile:hover { border-color: var(--color-base-content); transform: translateY(-2px); }
+/* The one a /library?sticker=<id> link points at. */
+.sticker-tile.highlight { border-color: var(--color-primary); box-shadow: 0 0 0 3px var(--color-primary); }
 /* Fixed-ratio art boxes: the image is positioned inside, so tall or wide art
    can never stretch the box (percent heights in auto-height grid cells don't
    resolve, which is what let tall stickers blow up their rows). */
@@ -256,6 +258,12 @@ dialog.modal .modal-box { max-height: calc(100dvh - 2rem); }
 @media (max-width: 767px) { .ed-layout { grid-template-columns: minmax(0, 1fr); } }
 .ed-stage { position: relative; min-height: 280px; height: 46vh; border-radius: 1rem; }
 .ed-stage img { position: absolute; inset: 1rem; width: calc(100% - 2rem); height: calc(100% - 2rem); object-fit: contain; }
+
+/* sticker detail popup */
+.sd-stage { position: relative; height: min(60vh, 28rem); border-radius: 1rem; }
+.sd-stage img { position: absolute; inset: 1.25rem; width: calc(100% - 2.5rem); height: calc(100% - 2.5rem); object-fit: contain; }
+#stickerdetail [hidden] { display: none; }
+@media (max-width: 767px) { .sd-stage { height: 40vh; } }
 
 /* ------------------------------------------------- inline-edit sticker cards */
 .sticker-tile.editable .art { display: block; }

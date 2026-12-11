@@ -13,9 +13,11 @@
 {%- endmacro %}
 
 {% macro sticker_tile(s, extra='') -%}
-<div class="sticker-tile {{ extra }}">
-  <div class="art checker rounded-xl"><img class="die-cut" src="/img/{{ s.image_sha }}.webp" alt="{{ s.name }}" loading="lazy" /></div>
-  <div class="mt-1.5 text-xs font-semibold truncate" title="{{ s.name }}">{{ s.name }}</div>
+<div class="sticker-tile {{ extra }}" id="sticker-{{ s.id }}">
+  <a class="block cursor-zoom-in" href="/img/{{ s.image_sha }}.png" data-detail="{{ sticker_detail(s) | tojson | forceescape }}">
+    <div class="art checker rounded-xl"><img class="die-cut" src="/img/{{ s.image_sha }}.webp" alt="{{ s.name }}" loading="lazy" /></div>
+    <div class="mt-1.5 text-xs font-semibold truncate" title="{{ s.name }}">{{ s.name }}</div>
+  </a>
   {{ caller() if caller }}
 </div>
 {%- endmacro %}

@@ -95,7 +95,11 @@ def _configure_jinja(engine: JinjaTemplateEngine) -> None:
         return f"{(value or 0) / 2**20:.1f} MB"
 
     env.filters.update(human=human, mb=mb)
-    env.globals.update(home_url=services.home_url, claim_kinds=services.CLAIM_KINDS)
+    env.globals.update(
+        home_url=services.home_url,
+        sticker_detail=services.sticker_detail,
+        claim_kinds=services.CLAIM_KINDS,
+    )
 
 
 session_config = CookieBackendConfig(
