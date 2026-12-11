@@ -86,7 +86,7 @@
 <div class="mine-grid" data-mine>
   {% for s in stickers %}
   <div class="sticker-tile editable" data-sticker="{{ s.id }}" data-status="{{ s.status }}" data-hidden="{{ 1 if s.hidden else 0 }}">
-    <div class="art checker rounded-xl block" data-select role="checkbox" aria-checked="false" aria-label="Select {{ s.name }}" tabindex="0"><img class="die-cut" src="/img/{{ s.image_sha }}.webp" alt="" loading="lazy" /><span class="sel-mark" aria-hidden="true">✓</span><a class="open-link" href="/img/{{ s.image_sha }}.png" target="_blank" rel="noopener" title="Open full size" aria-label="Open full size">↗</a></div>
+    <div class="art checker rounded-xl block" data-select role="checkbox" aria-checked="false" aria-label="Select {{ s.name }}" tabindex="0"><img class="die-cut" src="/img/{{ s.image_sha }}.webp" alt="" loading="lazy" /><span class="sel-mark" aria-hidden="true">✓</span><a class="open-link cursor-zoom-in" href="/img/{{ s.image_sha }}.png" data-detail="{{ sticker_detail(s) | tojson | forceescape }}" title="View larger" aria-label="View {{ s.name }} larger">⤢</a></div>
     <input class="inline-edit font-semibold" data-field="name" value="{{ s.name }}" maxlength="60" aria-label="Name" />
     <input class="inline-edit text-xs" data-field="credit" value="{{ s.credit }}" maxlength="200" placeholder="unknown author" aria-label="Credit" />
     <div class="tag-box" data-tags="{{ s.tags }}"></div>
@@ -106,7 +106,7 @@
 {% else %}
 <div class="grid grid-cols-2 min-[480px]:grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-3">
   {% for s in stickers %}
-  {% call sticker_tile(s) %}
+  {% call sticker_tile(s, 'highlight' if s.id == highlight else '') %}
     <div class="text-[11px] text-base-content/60 truncate" title="{{ s.credit }}">{{ s.credit or ('by @' ~ s.owner_acct) }}</div>
     <div class="flex items-center justify-between">
       <span class="text-[10px] text-base-content/50">{{ licenses[s.license][0] if s.license in licenses else '' }}</span>
@@ -121,5 +121,6 @@
   {% if q %}Nothing matches “{{ q }}”.{% elif scope == 'mine' %}No stickers yet. Add some above!{% else %}The library is empty so far. Submit your own stickers from “Mine”.{% endif %}
 </div>
 {% endif %}
+{% if stickers %}{% include "_sticker_dialog.html.jinja" %}{% endif %}
 {% endblock %}
 {% block scripts %}{% if scope == 'mine' %}<script src="/static/library.js?v={{ version }}"></script>{% endif %}{% endblock %}

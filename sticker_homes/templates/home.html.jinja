@@ -38,9 +38,11 @@
 
     <div class="mt-8 grid grid-cols-3 min-[520px]:grid-cols-4 md:grid-cols-6 gap-5 tilt">
       {% for it in stickers %}
-      <figure class="peel text-center">
-        <img class="die-cut mx-auto max-h-28 object-contain" src="/img/{{ it.image_sha }}.webp" alt="{{ it.name }}" loading="lazy" />
-        <figcaption class="text-xs mt-2 opacity-80 truncate">{{ it.name }}</figcaption>
+      <figure class="peel text-center min-w-0">
+        <a class="block cursor-zoom-in" href="/img/{{ it.image_sha }}.png" data-detail="{{ sticker_detail(it) | tojson | forceescape }}">
+          <img class="die-cut mx-auto max-h-28 object-contain" src="/img/{{ it.image_sha }}.webp" alt="{{ it.name }}" loading="lazy" />
+          <figcaption class="text-xs mt-2 opacity-80 truncate">{{ it.name }}</figcaption>
+        </a>
       </figure>
       {% else %}
       <p class="col-span-full opacity-70">Nothing has moved in yet.</p>
@@ -91,4 +93,5 @@
     <button class="btn btn-xs btn-error btn-outline">{{ 'Unhide' if home.hidden else 'Hide' }} (admin)</button></form>
   {% endif %}
 </section>
+{% include "_sticker_dialog.html.jinja" %}
 {% endblock %}
