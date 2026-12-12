@@ -125,21 +125,151 @@
     state.adding = false; paintGrid();
   };
 
-  // ---- the home's designs
+  // ---- the home's designs, in the order the home page shows them
   function paintMembers() {
-    $("homehead").textContent = state.stickers.length ? `In this home · ${state.stickers.length}` : "In this home";
-    $("removeall").classList.toggle("hidden", !state.stickers.length);
+    if (drag) { drag.repaint = true; return; } // don't rebuild the tiles under a finger
+    const n = state.stickers.length;
+    $("homehead").textContent = n ? `In this home · ${n}` : "In this home";
+    $("removeall").classList.toggle("hidden", !n);
+    $("orderhint").classList.toggle("hidden", n < 2);
     const m = $("members");
-    if (!state.stickers.length) { m.innerHTML = `<p class="text-sm text-base-content/60">Nothing yet. Pick stickers on the left.</p>`; return; }
-    m.replaceChildren(...state.stickers.map(s => {
+    const focused = m.contains(document.activeElement) && document.activeElement.dataset.id;
+    m.classList.toggle("sortable", n > 1);
+    if (!n) { m.innerHTML = `<p class="text-sm text-base-content/60">Nothing yet. Pick stickers on the left.</p>`; return; }
+    m.replaceChildren(...state.stickers.map((s, i) => {
       const el = document.createElement("div");
       el.className = "member checker" + (s.usable ? "" : " unusable");
+      el.dataset.id = s.id;
       el.title = s.name + (s.usable ? "" : " (no longer available)");
-      el.innerHTML = `<img class="die-cut" src="/img/${s.sha}.webp" alt="${esc(s.name)}"><button type="button" aria-label="Remove ${esc(s.name)}">✕</button>`;
+      el.setAttribute("role", "listitem");
+      el.innerHTML = `<img class="die-cut" src="/img/${s.sha}.webp" alt="${esc(s.name)}" draggable="false"><button type="button" aria-label="Remove ${esc(s.name)}">✕</button>`;
       el.querySelector("button").onclick = () => change({remove: [s.id]});
+      if (n > 1) {
+        el.tabIndex = 0;
+        el.setAttribute("aria-label", `${s.name}, ${i + 1} of ${n}. Arrow keys move it, Home and End to the start or end.`);
+        el.onkeydown = e => keyMove(e, s.id);
+      }
       return el;
     }));
+    if (focused) m.querySelector(`[data-id="${focused}"]`)?.focus(); // keep keyboard reordering going
   }
+
+  // Reorder: mouse drags right away; touch and pen press and hold (HOLD_MS) first,
+  // so a swipe still scrolls the page. The tile moves in the list as it's dragged,
+  // and the new order is saved on release.
+  const HOLD_MS = 250;
+  let drag = null; // {id, el, pointerId, x, y, timer, active, repaint}
+  let saveSeq = 0, saveTimer = null;
+
+  function domOrder() { return [...$("members").children].map(c => +c.dataset.id).filter(Boolean); }
+  function applyOrder(ids) {
+    const byId = new Map(state.stickers.map(s => [s.id, s]));
+    const moved = ids.map(id => byId.get(id)).filter(Boolean);
+    const rest = state.stickers.filter(s => !ids.includes(s.id));
+    const next = [...moved, ...rest];
+    if (next.every((s, i) => s === state.stickers[i])) return false;
+    state.stickers = next;
+    return true;
+  }
+  function saveOrder(delay = 0) {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      const seq = ++saveSeq;
+      $("sheetmsg").textContent = "";
+      const d = await api("POST", `/api/homes/${HOME}/stickers`, {order: state.stickers.map(s => s.id)});
+      if (seq !== saveSeq) return; // a newer move is on its way
+      if (d.error) { $("sheetmsg").textContent = d.error; refresh(); return; }
+      adopt(d);
+    }, delay);
+  }
+  function announce(id) {
+    const i = state.stickers.findIndex(s => s.id === id);
+    if (i >= 0) $("orderstatus").textContent = `${state.stickers[i].name} moved to ${i + 1} of ${state.stickers.length}.`;
+  }
+
+  function keyMove(e, id) {
+    const i = state.stickers.findIndex(s => s.id === id);
+    const last = state.stickers.length - 1;
+    const to = {ArrowLeft: i - 1, ArrowUp: i - 1, ArrowRight: i + 1, ArrowDown: i + 1, Home: 0, End: last}[e.key];
+    if (to === undefined || e.target !== e.currentTarget) return; // the ✕ button keeps its keys
+    e.preventDefault();
+    if (to < 0 || to > last || to === i) return;
+    const ids = state.stickers.map(s => s.id);
+    ids.splice(to, 0, ...ids.splice(i, 1));
+    applyOrder(ids); paintMembers(); announce(id); // paintMembers keeps the focus on it
+    saveOrder(400); // one request after a run of key presses
+  }
+
+  // The tile under the pointer, and which side of it the dragged one should go.
+  function dropTarget(x, y) {
+    for (const c of $("members").children) {
+      if (c === drag.el || !c.dataset.id) continue;
+      const r = c.getBoundingClientRect();
+      if (x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4) {
+        return {el: c, after: x > r.left + r.width / 2};
+      }
+    }
+    return null;
+  }
+  function follow() {
+    if (!drag?.active) return;
+    const box = $("members"), r = box.getBoundingClientRect();
+    // scroll the (short) list when dragging near its top or bottom edge
+    const edge = 28;
+    if (drag.y < r.top + edge) box.scrollTop -= 6;
+    else if (drag.y > r.bottom - edge) box.scrollTop += 6;
+    const t = dropTarget(drag.x, drag.y);
+    if (t) {
+      const ref = t.after ? t.el.nextElementSibling : t.el;
+      if (ref !== drag.el) box.insertBefore(drag.el, ref);
+    }
+    drag.raf = requestAnimationFrame(follow);
+  }
+  function lift() {
+    drag.active = true;
+    drag.el.classList.add("dragging");
+    $("members").classList.add("sorting");
+    try { drag.el.setPointerCapture(drag.pointerId); } catch (e) { /* pointer already gone */ }
+    navigator.vibrate?.(15);
+    follow();
+  }
+  function endDrag(commit) {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    clearTimeout(d.timer);
+    cancelAnimationFrame(d.raf);
+    if (!d.active) { if (d.repaint) paintMembers(); return; }
+    d.el.classList.remove("dragging");
+    $("members").classList.remove("sorting");
+    const changed = commit && applyOrder(domOrder());
+    paintMembers(); // back to state: the new order, or the old one if cancelled
+    if (changed) { announce(d.id); saveOrder(); }
+  }
+
+  const members = $("members");
+  members.addEventListener("pointerdown", e => {
+    const el = e.target.closest(".member");
+    if (!el || e.target.closest("button") || drag || state.stickers.length < 2) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    drag = {id: +el.dataset.id, el, pointerId: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, active: false};
+    if (e.pointerType === "mouse") e.preventDefault(); // no text selection while dragging
+    else drag.timer = setTimeout(() => { if (drag && !drag.active) lift(); }, HOLD_MS);
+  });
+  members.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.active) return;
+    const far = Math.hypot(drag.x - drag.x0, drag.y - drag.y0);
+    if (e.pointerType === "mouse") { if (far > 4) lift(); }
+    else if (far > 8) endDrag(false); // moved before the hold: it's a scroll
+  });
+  members.addEventListener("pointerup", e => { if (drag && e.pointerId === drag.pointerId) endDrag(true); });
+  members.addEventListener("pointercancel", e => { if (drag && e.pointerId === drag.pointerId) endDrag(false); });
+  // Once a hold has lifted a tile, the finger drags it instead of scrolling the page,
+  // and the long-press menu stays away.
+  members.addEventListener("touchmove", e => { if (drag?.active) e.preventDefault(); }, {passive: false});
+  members.addEventListener("contextmenu", e => { if (drag) e.preventDefault(); });
 
   // ---- sheets
   function paintSheets() {

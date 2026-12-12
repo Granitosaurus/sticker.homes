@@ -367,6 +367,68 @@ def test_home_designs_sheets_export_and_public_page(client):
     assert client.get(f"/api/sheets/{sheet_id}").json()["items"] == []
 
 
+def test_reorder_home_stickers(client):
+    alice, bob = make_user(), make_user("bob@example.social")
+    login_as(client, alice)
+    colours = {"cat": (220, 60, 60, 255), "dog": (0, 0, 200, 255), "owl": (0, 200, 0, 255)}
+    st = {
+        n: upload(client, (f"{n}.png", png_bytes(color=c)))["added"][0] for n, c in colours.items()
+    }
+    edit_url = make_home(client)
+    with db.connect() as conn:
+        hid = services.get_home_by_path(conn, "alice@example.social", "favourite-stickers")["id"]
+    hdr = {"x-csrftoken": csrf(client, edit_url)}
+    ids = [st[n]["id"] for n in ("cat", "dog", "owl")]
+    client.post(f"/api/homes/{hid}/stickers", json={"add": ids}, headers=hdr)
+
+    def names(r):
+        return [x["name"] for x in r.json()["stickers"]]
+
+    # a full new order is saved and returned
+    order = [st["owl"]["id"], st["cat"]["id"], st["dog"]["id"]]
+    r = client.post(f"/api/homes/{hid}/stickers", json={"order": order}, headers=hdr)
+    assert r.status_code == 201 and names(r) == ["owl", "cat", "dog"]
+    assert names(client.get(f"/api/homes/{hid}")) == ["owl", "cat", "dog"]
+    with db.read() as conn:
+        rows = conn.execute(
+            "SELECT sticker_id, pos FROM home_stickers WHERE home_id = ? ORDER BY pos", (hid,)
+        ).fetchall()
+    assert [(r["sticker_id"], r["pos"]) for r in rows] == list(zip(order, range(3), strict=True))
+    # junk, duplicates and stickers not in the home are ignored; unlisted ones keep their
+    # relative order after the listed ones; new designs go at the end
+    junk = [st["dog"]["id"], "x", None, [1], True, 999999, st["dog"]["id"]]
+    r = client.post(f"/api/homes/{hid}/stickers", json={"order": junk}, headers=hdr)
+    assert names(r) == ["dog", "owl", "cat"]
+    bird = upload(client, ("bird.png", png_bytes(color=(200, 200, 0, 255))))["added"][0]
+    r = client.post(f"/api/homes/{hid}/stickers", json={"add": [bird["id"]]}, headers=hdr)
+    assert names(r) == ["dog", "owl", "cat", "bird"]
+    assert client.post(f"/api/homes/{hid}/stickers", json={"order": "1,2"}, headers=hdr).json()[
+        "error"
+    ]
+    # a new sheet and the public page follow the home's order
+    sheet = client.post(f"/api/homes/{hid}/sheets", json={}, headers=hdr).json()
+    items = client.get(f"/api/sheets/{sheet['id']}").json()["items"]
+    assert [i["sticker"] for i in items] == [
+        st["dog"]["id"],
+        st["owl"]["id"],
+        st["cat"]["id"],
+        bird["id"],
+    ]
+    with db.connect() as conn:
+        conn.execute("UPDATE homes SET is_public = 1 WHERE id = ?", (hid,))
+    page = client.get("/user/alice@example.social/home/favourite-stickers").text
+    shas = re.findall(r'src="/img/([0-9a-f]+)\.webp" alt="(\w+)"', page)
+    assert [n for _, n in shas] == ["dog", "owl", "cat", "bird"]
+
+    # someone else can't reorder alice's home
+    login_as(client, bob)
+    bh = {"x-csrftoken": csrf(client, "/homes")}
+    r = client.post(f"/api/homes/{hid}/stickers", json={"order": order}, headers=bh)
+    assert r.status_code == 400
+    login_as(client, alice)
+    assert names(client.get(f"/api/homes/{hid}")) == ["dog", "owl", "cat", "bird"]
+
+
 def test_rate_limit_skips_admins_only(client, monkeypatch):
     from sticker_homes import web
 

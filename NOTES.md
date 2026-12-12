@@ -104,6 +104,10 @@ Why things are the way they are. First iteration: 2026-12-06.
 - Pages: `/user/<acct>/home/<slug>` (designs + each sheet's newest PDF),
   `.../edit` (pick designs, manage sheets), `.../sheet/<id>/edit` (the layout
   editor, `static/editor.js`). Pick/remove: `static/home-edit.js`.
+- Designs keep the owner's order (`home_stickers.pos`, rewritten 0..n-1 by
+  `services.reorder_home_stickers`; `POST /api/homes/<id>/stickers` takes `order`). The edit
+  page reorders by pointer drag (touch needs a 250 ms hold, so swipes still scroll) or arrow
+  keys. Reordering doesn't touch existing sheets; new sheets start in the home's order.
 - A sheet can only use stickers that are in its home; removing a design from a
   home removes its entries from the home's sheets. Public visitors see only
   sheets that have a PDF; the owner also sees the "edited since built" flag.
