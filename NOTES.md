@@ -22,6 +22,10 @@ Why things are the way they are. First iteration: 2026-12-06.
   every directory until the owner picks "Public and listed" and an admin approves
   it. See "Home listing" below.
 - **Open source, AGPL-3.0** (public repo; license chosen 2026-12-07).
+- **Terms of service** (`/terms`, 2026-12-13): a plain-language template, not legal advice. Agreement
+  is by use (a line on the login page and the upload form), with no checkbox: login is OAuth, so there's
+  no signup form to block on, and existing users would otherwise need a forced re-accept flow.
+  Takedowns go through the existing `/claims` form. Bump `config.TERMS_UPDATED` whenever the wording changes.
 
 ## Upload safety
 

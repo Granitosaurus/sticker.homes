@@ -783,6 +783,21 @@ def test_footer_links_source_and_verifies_mastodon(client):
     assert 'href="https://github.com/Granitosaurus/sticker.homes"' in page
 
 
+def test_terms_page_is_linked_from_footer_login_and_upload(client, monkeypatch):
+    r = client.get("/terms")
+    assert r.status_code == 200
+    assert "Terms of service" in r.text and 'href="/claims"' in r.text
+    assert "mailto:" not in r.text
+    monkeypatch.setattr(settings, "contact_email", "abuse@example.org")
+    assert 'href="mailto:abuse@example.org"' in client.get("/terms").text
+    # Footer (every page), the login page and the upload form point at it.
+    assert 'href="/terms"' in client.get("/").text
+    assert "By logging in you agree" in client.get("/auth/login").text
+    login_as(client, make_user())
+    assert "By uploading you agree" in client.get("/library?tab=mine").text
+    assert "/terms</loc>" in client.get("/sitemap.xml").text
+
+
 def _built_sheet(client, owner, sticker_id):
     """A public home of `owner` with one built sheet holding the sticker."""
     with db.connect() as conn:
