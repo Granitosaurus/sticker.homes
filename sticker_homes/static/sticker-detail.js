@@ -58,6 +58,8 @@
     $("copy").hidden = !d.public;
     $("copy").textContent = "Copy link";
     $("full").href = full;
+    // Same access check as the image itself; the server sends it as <name>.png.
+    $("download").href = `${full}?dl=${encodeURIComponent(d.name || "sticker")}`;
     dialog.showModal();
   }
 

@@ -37,8 +37,9 @@ Why things are the way they are. First iteration: 2026-12-06.
   At most two decodes run at once (`_decode_slots`).
 - 64 MP, not 40: dex's own `cat.png` is 48 MP. stork has 31 GB RAM / 8 cores.
 - Images are served only through `/img/<sha>.(png|webp)`, which checks access.
-  Public images are cached for an hour (not `immutable`: takedowns must reach
-  CDN and browser caches); private ones get `private, max-age=3600`.
+  Public images are cached for an hour in browsers (not `immutable`: takedowns must
+  reach browser caches); private ones get `private, max-age=3600`. See "Images and
+  the CDN" for the edge.
 - Quotas: per-user count, bytes (re-encoded size), uploads/hour; a site-wide
   free-disk floor refuses *new* images (dedup hits still work).
 - **URL import SSRF defence** (`storage.fetch_url`): http(s) only, ports 80/443
@@ -228,3 +229,31 @@ Why things are the way they are. First iteration: 2026-12-06.
   shared link doesn't get them into search results. Likes still work by link.
 - Migration v6: every home that was public at upgrade time stayed listed, without
   review (owner's choice, 2026-12-13); private homes start unlisted.
+
+## Images and the CDN (`cdn.py`)
+
+- The site is only reachable through the Cloudflare Tunnel, so Cloudflare already sits in
+  front of `/img/`; `.png`/`.webp` are in its default cached extensions. No separate asset
+  host or R2 bucket: images stay same-origin, so `can_view_image` keeps deciding every
+  request and the CSP needs nothing new.
+- The answer for one URL depends on who asks, so: public images `public, max-age=3600,
+  s-maxage=<edge ttl>`; private ones `private`; 404s `no-store` (a cached 404 would hide a
+  freshly shared image, and Cloudflare caches 404s for a few minutes by default).
+  `no_cookies_on_shared_cache` (app.py) drops Set-Cookie from any `public` response: the
+  session and CSRF middlewares would otherwise add one, and Cloudflare doesn't cache those.
+- ETag is `"<sha>.<ext>"` (content-addressed, never changes); `If-None-Match` gets a 304.
+- Edge TTL (`HOMES_CDN_EDGE_TTL`) is capped at the browser hour unless purging is set up
+  (`HOMES_CDN_ZONE_ID` + `HOMES_CDN_API_TOKEN`). With it, sqlite triggers
+  (`db.SCHEMA_POST`) queue into `cdn_purge` every image that may have lost visibility:
+  sticker hidden / left the library / deleted, home made private or hidden / deleted,
+  sticker removed from a home, owner banned. Triggers rather than calls in services, so
+  the CLI and FK cascades are covered too. `cdn.flush` (background loop, every 2 s)
+  re-checks each sha with `image_is_public` and purges the `.png` and `.webp` URLs of the
+  ones that aren't, 30 URLs per API call; on failure it keeps the queue and retries after
+  60 s. Without purge settings it only empties the queue.
+- The triggers are `CREATE TRIGGER IF NOT EXISTS`: changing one later needs a `DROP
+  TRIGGER` in a migration, or old databases keep the old body.
+- Downloads: the sticker popup's "Download PNG" is `/img/<sha>.png?dl=<name>`, the same
+  access check, with `Content-Disposition: attachment; filename="<slug>.png"` and a
+  `private` cache policy, so query-string variants never sit at the edge (URL purges
+  don't cover them). It's the stored original, not the print version with filters/border.
