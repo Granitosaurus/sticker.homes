@@ -169,6 +169,8 @@ def _home_state(conn, user: dict, home: dict) -> dict:
             "id": home["id"],
             "title": home["title"],
             "is_public": bool(home["is_public"]),
+            "visibility": services.home_visibility(home),
+            "listed": services.is_listed(home),
             "url": services.home_url(home),
         },
         "stickers": [

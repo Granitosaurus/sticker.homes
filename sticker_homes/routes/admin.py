@@ -1,4 +1,4 @@
-"""Admin area: public-library review queue, claims inbox, takedowns.
+"""Admin area: library and open-house listing review queues, claims inbox, takedowns.
 
 Guarded by `require_admin` (a 404 for everyone else). Admins are set in the
 database with `homes admin grant user@instance`.
@@ -27,6 +27,9 @@ def dashboard(
 ) -> Template:
     with db.read() as conn:
         queue = services.review_queue(conn)
+        listings = services.listing_queue(conn)
+        unreviewed = services.unreviewed_items(conn, [h["id"] for h in listings])
+        covers = services.cover_items(conn, [h["id"] for h in listings])
         claim_rows = services.list_claims(conn, None if claims == "all" else claims)
         stats = services.stats(conn)
     return render(
@@ -34,6 +37,9 @@ def dashboard(
         "admin.html.jinja",
         user=user,
         queue=queue,
+        listings=listings,
+        unreviewed=unreviewed,
+        covers=covers,
         claims=claim_rows,
         claims_filter=claims,
         stats=stats,
@@ -103,6 +109,22 @@ def home_action(
     return Redirect(request.headers.get("referer") or "/admin")
 
 
+@post("/listings/{home_id:int}", sync_to_thread=True)
+def listing_review(
+    request: Request, user: NamedDependency[dict | None], home_id: FromPath[int], data: Form
+) -> Redirect:
+    """Approve or decline a public home's request to appear in open houses and profiles."""
+    approve = data.get("decision") == "approve"
+    try:
+        with db.connect() as conn:
+            services.review_listing(conn, user, home_id, approve, data.get("note", ""))
+        word = "listed" if approve else "declined"
+        flash(request, f"Home #{home_id} {word}.", "success")
+    except services.InputError as exc:
+        flash(request, str(exc), "error")
+    return Redirect("/admin#listings")
+
+
 @post("/claims/{claim_id:int}", sync_to_thread=True)
 def claim_update(
     request: Request, user: NamedDependency[dict | None], claim_id: FromPath[int], data: Form
@@ -119,5 +141,13 @@ def claim_update(
 router = Router(
     path="/admin",
     guards=[require_admin],
-    route_handlers=[dashboard, review_bulk, review, sticker_action, home_action, claim_update],
+    route_handlers=[
+        dashboard,
+        review_bulk,
+        review,
+        sticker_action,
+        home_action,
+        listing_review,
+        claim_update,
+    ],
 )

@@ -49,7 +49,7 @@ development client, which redirects to `127.0.0.1`.
 | `HOMES_MIN_FREE_GB` | `2` | Refuse new images below this much free disk (site-wide) |
 | `HOMES_RENDER_WORKERS` | `4` | Processes the layout step may use per export |
 | `HOMES_CONTACT_EMAIL` | empty | Shown on `/claims` as an alternative channel |
-| `HOMES_HOMEPAGE_HOME` | empty | URL or `/user/<acct>/home/<slug>` of the public home shown on the front page; if unset or not public, the most liked home |
+| `HOMES_HOMEPAGE_HOME` | empty | URL or `/user/<acct>/home/<slug>` of the listed home shown on the front page; if unset or not listed, the most liked listed home |
 
 ## Admin CLI
 
@@ -64,7 +64,7 @@ homes library approve <id> [--note ..] / reject <id> --note "why"
 homes library hide <id> [--unhide]      # takedown everywhere
 homes library delete <id> --yes
 homes library list [--status pending] [--owner u@i] [-q cat]
-homes home list [--public] / home hide <id> [--unhide]
+homes home list [--public] / home hide <id> [--unhide]   # flags P/H, then L listed, R listing in review, X declined
 homes claims list [--all] / show <id> / resolve <id> [--note ..] [--dismiss|--reopen]
 homes stats / backup / gc [--dry-run] / serve / init-db
 ```

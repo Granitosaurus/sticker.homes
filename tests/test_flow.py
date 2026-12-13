@@ -335,11 +335,13 @@ def test_home_designs_sheets_export_and_public_page(client):
             "_csrf_token": token,
             "title": "Favourite stickers",
             "theme": "kraft",
-            "is_public": "on",
+            "visibility": "listed",
             "blurb": "hello",
             "emoji": "🐱",
         },
     )
+    with db.connect() as conn:
+        services.review_listing(conn, None, hid, True)
     logout(client)
     page = client.get("/user/alice@example.social/home/favourite-stickers")
     assert page.status_code == 200 and "Download PDF" in page.text and "Sheet 1" in page.text
@@ -616,9 +618,12 @@ def test_open_houses_and_likes(client):
             "_csrf_token": csrf(client, edit),
             "title": "Cats",
             "theme": "kraft",
-            "is_public": "on",
+            "is_public": "on",  # an older form: public means link only now
         },
     )
+    assert "Cats" not in client.get("/houses").text
+    with db.connect() as conn:
+        conn.execute("UPDATE homes SET listing = 'listed' WHERE id = ?", (home["id"],))
     page = client.get("/houses")
     assert "Cats" in page.text and "Open houses" in page.text
     assert client.post(f"/api/homes/{home['id']}/like", headers=hdr).json()["error"]  # own home
@@ -749,7 +754,10 @@ def test_homepage_home(client, monkeypatch):
         ):
             home = services.create_home(conn, alice, title)
             services.add_home_stickers(conn, alice, home["id"], [sticker["id"]])
-            conn.execute("UPDATE homes SET is_public = ? WHERE id = ?", (public, home["id"]))
+            conn.execute(
+                "UPDATE homes SET is_public = ?, listing = 'listed' WHERE id = ?",
+                (public, home["id"]),
+            )
             ids.append(home["id"])
         services.set_home_like(conn, fan, ids[0], True)
 

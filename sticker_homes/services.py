@@ -697,6 +697,52 @@ def sheet_options(sheet: dict) -> dict:
         return clean_options({})
 
 
+VISIBILITIES = ("private", "unlisted", "listed")
+# Homes that may appear in directories: open houses, profiles, the front page, the sitemap.
+LISTED_SQL = "h.is_public = 1 AND h.hidden = 0 AND u.banned = 0 AND h.listing = 'listed'"
+
+
+def is_listed(home: dict | None) -> bool:
+    """Shown in directories (see LISTED_SQL). Public but unlisted homes are link-only."""
+    return bool(
+        home
+        and home["is_public"]
+        and not home["hidden"]
+        and not home["owner_banned"]
+        and home["listing"] == "listed"
+    )
+
+
+def home_visibility(home: dict) -> str:
+    """What the owner chose: private, unlisted (link only) or listed (asked for or approved)."""
+    if not home["is_public"]:
+        return "private"
+    return "listed" if home["listing"] in ("pending", "listed") else "unlisted"
+
+
+def _set_visibility(conn: sqlite3.Connection, home: dict, visibility: str) -> None:
+    """Apply private/unlisted/listed. Asking to be listed queues the home for an admin;
+    an approval is kept while the owner keeps asking, a rejection until they ask again."""
+    if visibility not in VISIBILITIES:
+        visibility = "private"
+    listing = home["listing"]
+    if visibility == "private":
+        listing = "unlisted"
+    elif visibility == "unlisted":
+        listing = "rejected" if listing == "rejected" else "unlisted"
+    elif listing not in ("pending", "listed"):
+        conn.execute(
+            """UPDATE homes SET listing = 'pending', listing_note = '', listing_requested_at = ?
+               WHERE id = ?""",
+            (db.iso(db.now()), home["id"]),
+        )
+        listing = "pending"
+    conn.execute(
+        "UPDATE homes SET is_public = ?, listing = ? WHERE id = ?",
+        (int(visibility != "private"), listing, home["id"]),
+    )
+
+
 def can_view_home(home: dict | None, user: dict | None) -> bool:
     if not home:
         return False
@@ -754,6 +800,7 @@ def create_home(
     blurb: str = "",
     theme: str = "meadow",
     emoji: str = "",
+    visibility: str = "private",
 ) -> dict:
     n = conn.execute(
         "SELECT COUNT(*) AS n FROM homes WHERE owner_id = ?", (user["id"],)
@@ -778,6 +825,8 @@ def create_home(
             ts,
         ),
     )
+    if visibility != "private":
+        _set_visibility(conn, get_home(conn, cur.lastrowid), visibility)
     return get_home(conn, cur.lastrowid)
 
 
@@ -791,8 +840,10 @@ def update_home(
     theme: object,
     emoji: object,
     is_public: bool,
+    listed: bool = False,
     slug: object = None,
 ) -> dict:
+    """`is_public` alone makes the home link-only; `listed` also asks for a directory listing."""
     home = owned_home(conn, user, home_id)
     title, blurb, theme, emoji = _clean_meta(title, blurb, theme, emoji)
     new_slug = home["slug"]
@@ -807,9 +858,12 @@ def update_home(
             raise InputError("You already have a home with that URL name.")
         new_slug = cand
     conn.execute(
-        """UPDATE homes SET title = ?, blurb = ?, theme = ?, emoji = ?, is_public = ?, slug = ?,
+        """UPDATE homes SET title = ?, blurb = ?, theme = ?, emoji = ?, slug = ?,
                             updated_at = ? WHERE id = ?""",
-        (title, blurb, theme, emoji, int(is_public), new_slug, db.iso(db.now()), home["id"]),
+        (title, blurb, theme, emoji, new_slug, db.iso(db.now()), home["id"]),
+    )
+    _set_visibility(
+        conn, home, "listed" if is_public and listed else "unlisted" if is_public else "private"
     )
     return get_home(conn, home["id"])
 
@@ -824,22 +878,76 @@ def delete_home(conn: sqlite3.Connection, user: dict, home_id: int) -> None:
     conn.execute("DELETE FROM homes WHERE id = ?", (home["id"],))
 
 
+def listing_queue(conn: sqlite3.Connection) -> list[dict]:
+    """Public homes waiting for a listing decision, oldest request first."""
+    return conn.execute(
+        HOME_SELECT
+        + """ WHERE h.listing = 'pending' AND h.is_public = 1 AND h.hidden = 0 AND u.banned = 0
+              ORDER BY h.listing_requested_at, h.id"""
+    ).fetchall()
+
+
+def unreviewed_items(conn: sqlite3.Connection, home_ids: list[int], per_home: int = 12) -> dict:
+    """Per home: the stickers that aren't in the public library (what a listing review is
+    about), and how many there are in all."""
+    if not home_ids:
+        return {}
+    marks = ",".join("?" * len(home_ids))
+    rows = conn.execute(
+        f"""SELECT hs.home_id, s.id, s.image_sha, s.name, s.status FROM home_stickers hs
+            JOIN stickers s ON s.id = hs.sticker_id JOIN homes h ON h.id = hs.home_id
+            WHERE hs.home_id IN ({marks}) AND s.status != 'public' AND s.hidden = 0
+              AND s.owner_id = h.owner_id
+            ORDER BY hs.home_id, hs.pos""",
+        home_ids,
+    ).fetchall()
+    out: dict[int, dict] = {}
+    for r in rows:
+        d = out.setdefault(r["home_id"], {"items": [], "count": 0})
+        d["count"] += 1
+        if len(d["items"]) < per_home:
+            d["items"].append(r)
+    return out
+
+
+def review_listing(
+    conn: sqlite3.Connection, admin: dict | None, home_id: int, approve: bool, note: str = ""
+) -> dict:
+    """Approve or reject a home's request to be listed."""
+    home = get_home(conn, home_id)
+    if not home or home["listing"] != "pending" or not home["is_public"]:
+        raise InputError("That home isn't waiting for a listing review.")
+    conn.execute(
+        """UPDATE homes SET listing = ?, listing_note = ?, listing_reviewed_by = ?,
+                            listing_reviewed_at = ? WHERE id = ?""",
+        (
+            "listed" if approve else "rejected",
+            "" if approve else clean_text(note, 300),
+            admin["id"] if admin else None,
+            db.iso(db.now()),
+            home["id"],
+        ),
+    )
+    return get_home(conn, home["id"])
+
+
 def set_home_hidden(conn: sqlite3.Connection, home_id: int, hidden: bool) -> dict | None:
     conn.execute("UPDATE homes SET hidden = ? WHERE id = ?", (int(hidden), home_id))
     return get_home(conn, home_id)
 
 
-def user_homes(conn: sqlite3.Connection, user_id: int, public_only: bool = False) -> list[dict]:
-    where = "h.owner_id = ?" + (" AND h.is_public = 1 AND h.hidden = 0" if public_only else "")
+def user_homes(conn: sqlite3.Connection, user_id: int, listed_only: bool = False) -> list[dict]:
+    where = "h.owner_id = ?" + (f" AND {LISTED_SQL}" if listed_only else "")
     return conn.execute(
         HOME_SELECT + f" WHERE {where} ORDER BY h.updated_at DESC", (user_id,)
     ).fetchall()
 
 
 def public_homes(conn: sqlite3.Connection, limit: int = 24) -> list[dict]:
+    """Listed homes with at least one sticker (front page, sitemap)."""
     return conn.execute(
         HOME_SELECT
-        + """ WHERE h.is_public = 1 AND h.hidden = 0 AND u.banned = 0
+        + f""" WHERE {LISTED_SQL}
               AND EXISTS (SELECT 1 FROM home_stickers hs WHERE hs.home_id = h.id)
               ORDER BY h.updated_at DESC LIMIT ?""",
         (limit,),
@@ -867,11 +975,11 @@ OPEN_SORTS = {
 def open_houses(
     conn: sqlite3.Connection, sort: str = "new", limit: int = 24, offset: int = 0
 ) -> list[dict]:
-    """Public homes with at least one sticker, for the Open houses page."""
+    """Listed homes with at least one sticker, for the Open houses page."""
     order = OPEN_SORTS.get(sort, OPEN_SORTS["new"])[1]
     return conn.execute(
         HOME_SELECT
-        + f""" WHERE h.is_public = 1 AND h.hidden = 0 AND u.banned = 0
+        + f""" WHERE {LISTED_SQL}
                AND EXISTS (SELECT 1 FROM home_stickers hs WHERE hs.home_id = h.id)
                ORDER BY {order} LIMIT ? OFFSET ?""",
         (limit, max(offset, 0)),
@@ -879,13 +987,13 @@ def open_houses(
 
 
 def homepage_home(conn: sqlite3.Connection, ref: str = "") -> dict | None:
-    """The home the front page shows off: `ref` (a home's URL or path) if it names a public,
+    """The home the front page shows off: `ref` (a home's URL or path) if it names a listed,
     non-empty home, else the most liked one."""
     m = re.search(r"/user/([^/]+)/home/([^/?#]+)/?$", unquote(ref))
     if m:
         home = get_home_by_path(conn, m[1], m[2])
-        # no user: the front page must not show a private home to anyone
-        if can_view_home(home, None) and home["sticker_count"]:
+        # the front page is a directory too: never a private or link-only home
+        if is_listed(home) and home["sticker_count"]:
             return home
     return next(iter(open_houses(conn, "liked", 1)), None)
 
@@ -993,7 +1101,7 @@ def add_home_stickers(
     pos = conn.execute(
         "SELECT COALESCE(MAX(pos), -1) + 1 AS n FROM home_stickers WHERE home_id = ?", (home["id"],)
     ).fetchone()["n"]
-    added, problems = 0, []
+    added, problems, unreviewed = 0, [], 0
     for sid in dict.fromkeys(i for i in ids if isinstance(i, int) and not isinstance(i, bool)):
         if sid in have:
             continue
@@ -1010,8 +1118,19 @@ def add_home_stickers(
         have.add(sid)
         pos += 1
         added += 1
+        unreviewed += s["status"] != "public"
     if added:
         _touch_home(conn, home["id"])
+    if unreviewed and home["listing"] == "listed":
+        # stickers that never went through library review: the listing needs a fresh look
+        conn.execute(
+            """UPDATE homes SET listing = 'pending', listing_requested_at = ? WHERE id = ?""",
+            (db.iso(db.now()), home["id"]),
+        )
+        problems.append(
+            "Stickers that aren't in the public library were added, so this home is out of"
+            " Open houses until an admin looks at it again. Its link still works."
+        )
     return added, problems
 
 
@@ -1726,6 +1845,12 @@ def stats(conn: sqlite3.Connection) -> dict:
         "images_mb": round(one("SELECT COALESCE(SUM(bytes), 0) AS n FROM images") / 2**20, 1),
         "homes": one("SELECT COUNT(*) AS n FROM homes"),
         "public_homes": one("SELECT COUNT(*) AS n FROM homes WHERE is_public = 1"),
+        "listed_homes": one(
+            "SELECT COUNT(*) AS n FROM homes WHERE is_public = 1 AND listing = 'listed'"
+        ),
+        "pending_listings": one(
+            "SELECT COUNT(*) AS n FROM homes WHERE is_public = 1 AND listing = 'pending'"
+        ),
         "open_claims": one("SELECT COUNT(*) AS n FROM claims WHERE status = 'open'"),
         "queued_exports": one(
             "SELECT COUNT(*) AS n FROM exports WHERE status IN ('queued', 'running')"

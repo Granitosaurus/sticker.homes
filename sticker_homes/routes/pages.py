@@ -281,10 +281,13 @@ def create_home(request: Request, user: NamedDependency[dict | None], data: Form
                 data.get("blurb", ""),
                 data.get("theme", "meadow"),
                 data.get("emoji", ""),
+                data.get("visibility", "private"),
             )
     except services.InputError as exc:
         flash(request, str(exc), "error")
         return Redirect("/homes")
+    if home["listing"] == "pending":
+        flash(request, "Your home is shared by link. Open houses lists it once an admin approves.")
     return Redirect(services.home_url(home) + "/edit")
 
 
@@ -292,8 +295,11 @@ def create_home(request: Request, user: NamedDependency[dict | None], data: Form
 def home_settings(
     request: Request, user: NamedDependency[dict | None], home_id: FromPath[int], data: Form
 ) -> Redirect:
+    # older forms only sent is_public=on (link-only, never listed)
+    visibility = data.get("visibility") or ("unlisted" if data.get("is_public") == "on" else "")
     try:
         with db.connect() as conn:
+            before = services.get_home(conn, home_id)
             home = services.update_home(
                 conn,
                 user,
@@ -302,10 +308,14 @@ def home_settings(
                 blurb=data.get("blurb"),
                 theme=data.get("theme"),
                 emoji=data.get("emoji"),
-                is_public=data.get("is_public") == "on",
+                is_public=visibility in ("unlisted", "listed"),
+                listed=visibility == "listed",
                 slug=data.get("slug"),
             )
-        flash(request, "Home updated.", "success")
+        msg = "Home updated."
+        if home["listing"] == "pending" and before["listing"] != "pending":
+            msg += " Open houses lists it once an admin approves; its link works now."
+        flash(request, msg, "success")
         return Redirect(services.home_url(home) + "/edit")
     except services.InputError as exc:
         flash(request, str(exc), "error")
@@ -352,7 +362,7 @@ def profile(request: Request, user: NamedDependency[dict | None], acct: FromPath
         owner = services.get_user_by_acct(conn, acct)
         if not owner or owner["banned"]:
             raise NotFoundException()
-        homes = services.user_homes(conn, owner["id"], public_only=True)
+        homes = services.user_homes(conn, owner["id"], listed_only=True)
         covers = services.cover_items(conn, [h["id"] for h in homes])
     return render(request, "profile.html.jinja", user=user, owner=owner, homes=homes, covers=covers)
 
@@ -388,6 +398,7 @@ def home_page(
         cards=cards,
         liked=liked,
         is_owner=is_owner,
+        listed=services.is_listed(home),
         share_url=settings.url(services.home_url(home)),
     )
 

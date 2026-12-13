@@ -17,6 +17,10 @@ Why things are the way they are. First iteration: 2026-12-06.
   using it is public, or sits in a public, non-hidden home of a non-banned
   owner. A clone of someone's home skips the stickers the cloner can't use (the
   original owner's private ones), so private uploads don't spread by cloning.
+- **Public homes are link-only unless an admin lists them** (2026-12-13). Because a
+  public home shows unreviewed private stickers (copyright risk), it stays out of
+  every directory until the owner picks "Public and listed" and an admin approves
+  it. See "Home listing" below.
 - **Open source, AGPL-3.0** (public repo; license chosen 2026-12-07).
 
 ## Upload safety
@@ -199,3 +203,24 @@ Why things are the way they are. First iteration: 2026-12-06.
 - Parts must not use `style` attributes (CSP). Use a class defined in both app.css and `generators.STYLE`.
 - To add a generator: write a build script (see `scripts/genlib.py`) that emits the same JSON shape.
 
+## Home listing (schema v6)
+
+- A home is private, public link-only, or public and listed. `homes.is_public` is
+  still "anyone with the link"; `homes.listing` (`unlisted | pending | listed |
+  rejected`) is the directory part. Directories are the front page (its list and the
+  featured `HOMES_HOMEPAGE_HOME`), `/houses`, profiles (`/user/<acct>`) and
+  `sitemap.xml`; all of them filter on `services.LISTED_SQL` (public, not hidden,
+  owner not banned, listing = listed). New directory queries must use it too.
+- The owner's choice is one radio (`visibility` = private/unlisted/listed) on the
+  new-home form (default private) and in home settings. Asking for a listing sets
+  `pending`; the admin decides in the "Open house listing requests" queue on
+  `/admin` (`POST /admin/listings/<id>`), which shows the owner's own non-library
+  stickers, the part nobody has reviewed. A declined request keeps its note and stays
+  `rejected` until the owner asks again. Going private drops an approval.
+- Adding the owner's own non-library stickers to a listed home sends it back to
+  `pending` (`add_home_stickers`); public-library stickers don't. A sticker that
+  leaves the library *after* the home was approved doesn't trigger a re-review.
+- Home pages that aren't listed send `<meta name="robots" content="noindex">`, so a
+  shared link doesn't get them into search results. Likes still work by link.
+- Migration v6: every home that was public at upgrade time stayed listed, without
+  review (owner's choice, 2026-12-13); private homes start unlisted.
