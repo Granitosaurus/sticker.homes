@@ -222,5 +222,5 @@ Why things are the way they are. First iteration: 2026-12-06.
   leaves the library *after* the home was approved doesn't trigger a re-review.
 - Home pages that aren't listed send `<meta name="robots" content="noindex">`, so a
   shared link doesn't get them into search results. Likes still work by link.
-- Migration v6: public homes made only of public-library stickers stayed listed;
-  public homes showing any of their owner's own stickers went to `pending`.
+- Migration v6: every home that was public at upgrade time stayed listed, without
+  review (owner's choice, 2026-12-13); private homes start unlisted.

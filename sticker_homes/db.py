@@ -284,9 +284,8 @@ def _migrate(conn: sqlite3.Connection, version: int) -> None:
 def _home_listing(conn: sqlite3.Connection) -> None:
     """v6: public homes are only in directories once an admin approves their listing.
 
-    Public homes made only of public-library stickers stay listed. A public home that
-    shows any of its owner's own (non-library) stickers goes to the admin queue first,
-    since those were never reviewed. Private homes start unlisted.
+    Homes that are public at upgrade time were already listed, so they stay listed
+    (owner's decision, 2026-12-13). Private homes start unlisted.
     """
     cols = {r[1] for r in conn.execute("PRAGMA table_info(homes)")}
     for name, ddl in (
@@ -298,16 +297,7 @@ def _home_listing(conn: sqlite3.Connection) -> None:
     ):
         if name not in cols:
             conn.execute(f"ALTER TABLE homes ADD COLUMN {name} {ddl}")
-    conn.execute(
-        """UPDATE homes SET
-             listing = CASE WHEN EXISTS (
-                 SELECT 1 FROM home_stickers hs JOIN stickers s ON s.id = hs.sticker_id
-                 WHERE hs.home_id = homes.id AND (s.status != 'public' OR s.hidden = 1))
-               THEN 'pending' ELSE 'listed' END,
-             listing_requested_at = ?
-           WHERE is_public = 1""",
-        (iso(now()),),
-    )
+    conn.execute("UPDATE homes SET listing = 'listed' WHERE is_public = 1")
 
 
 def _homes_to_sheets(conn: sqlite3.Connection) -> None:

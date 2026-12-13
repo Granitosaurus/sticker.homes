@@ -184,9 +184,9 @@ def test_front_page_featured_home_must_be_listed(client, monkeypatch):
     assert cat["sha"] not in client.get("/").text
 
 
-def test_migration_keeps_library_only_homes_listed(client):
-    """v6: public homes made only of library stickers stay listed; ones that show their
-    owner's own stickers wait for an admin; private homes start unlisted."""
+def test_migration_keeps_public_homes_listed(client):
+    """v6: every home that is public at upgrade time stays listed, whatever stickers it
+    shows; private homes start unlisted."""
     alice = make_user()
     login_as(client, alice)
     mine = upload(client, ("cat.png", png_bytes()))["added"][0]
@@ -223,4 +223,4 @@ def test_migration_keeps_library_only_homes_listed(client):
     with db.read() as conn:
         got = {t: services.get_home(conn, i)["listing"] for t, i in ids.items()}
         assert conn.execute("PRAGMA user_version").fetchone()["user_version"] == 6
-    assert got == {"Library": "listed", "Own": "pending", "Private": "unlisted"}
+    assert got == {"Library": "listed", "Own": "listed", "Private": "unlisted"}
