@@ -254,6 +254,30 @@ SCHEMA_POST = """
 CREATE INDEX IF NOT EXISTS exports_sheet ON exports (sheet_id);
 CREATE INDEX IF NOT EXISTS exports_status ON exports (status);
 CREATE INDEX IF NOT EXISTS homes_listing ON homes (listing);
+
+-- Images that may just have stopped being public, for cdn.flush to purge from the
+-- Cloudflare edge. Triggers, not calls in services, so the CLI, cascades and any future
+-- code path are covered too. cdn.flush re-checks each one and drops the rest.
+CREATE TABLE IF NOT EXISTS cdn_purge (
+    id  INTEGER PRIMARY KEY,
+    sha TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS cdn_sticker_change AFTER UPDATE OF status, hidden ON stickers
+WHEN (OLD.hidden = 0 AND NEW.hidden = 1) OR (OLD.status = 'public' AND NEW.status != 'public')
+BEGIN INSERT INTO cdn_purge (sha) VALUES (OLD.image_sha); END;
+CREATE TRIGGER IF NOT EXISTS cdn_sticker_delete AFTER DELETE ON stickers
+BEGIN INSERT INTO cdn_purge (sha) VALUES (OLD.image_sha); END;
+CREATE TRIGGER IF NOT EXISTS cdn_home_change AFTER UPDATE OF is_public, hidden ON homes
+WHEN OLD.is_public = 1 AND OLD.hidden = 0 AND (NEW.is_public = 0 OR NEW.hidden = 1)
+BEGIN
+    INSERT INTO cdn_purge (sha) SELECT s.image_sha FROM home_stickers hs
+    JOIN stickers s ON s.id = hs.sticker_id WHERE hs.home_id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS cdn_home_sticker_delete AFTER DELETE ON home_stickers
+BEGIN INSERT INTO cdn_purge (sha) SELECT image_sha FROM stickers WHERE id = OLD.sticker_id; END;
+CREATE TRIGGER IF NOT EXISTS cdn_user_banned AFTER UPDATE OF banned ON users
+WHEN OLD.banned = 0 AND NEW.banned = 1
+BEGIN INSERT INTO cdn_purge (sha) SELECT image_sha FROM stickers WHERE owner_id = NEW.id; END;
 """
 
 SCHEMA_VERSION = 6

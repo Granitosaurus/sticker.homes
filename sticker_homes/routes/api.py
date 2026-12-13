@@ -6,14 +6,14 @@ import json
 import re
 from typing import Annotated, Any
 
-from litestar import Response, Router, delete, get, patch, post, put
+from litestar import Request, Response, Router, delete, get, patch, post, put
 from litestar.di import NamedDependency
 from litestar.enums import RequestEncodingType
 from litestar.exceptions import NotFoundException
 from litestar.params import Body, FromPath, FromQuery
 from litestar.response import File
 
-from .. import db, pipeline, render, services, storage
+from .. import cdn, db, pipeline, render, services, storage
 from ..config import settings
 from ..web import require_login, write_rate_limit
 from .pages import UPLOAD_MAX_BODY, _files_from, ingest_all
@@ -31,25 +31,48 @@ def err(message: str, status: int = 400) -> Response:
 
 
 @get("/img/{name:str}", sync_to_thread=True)
-def image(user: NamedDependency[dict | None], name: FromPath[str]) -> Response:
+def image(
+    request: Request,
+    user: NamedDependency[dict | None],
+    name: FromPath[str],
+    dl: FromQuery[str | None] = None,
+) -> Response:
+    """An image, if `user` may see it. `?dl=<name>` asks the browser to save it as <name>.png.
+
+    Cloudflare sits in front (see cdn.py), so the answer must not depend on who asks unless
+    it says so: 404s are `no-store`, private images `private`.
+    """
     m = SHA_RE.match(name)
     if not m:
-        raise NotFoundException()
+        return _image_missing()
     sha, ext = m.groups()
     with db.read() as conn:
         if not services.can_view_image(conn, sha, user):
-            raise NotFoundException()
+            return _image_missing()
         public = services.image_is_public(conn, sha)
     path = storage.image_path(sha) if ext == "png" else storage.thumb_path(sha)
     if not path.exists():
-        raise NotFoundException()
-    # A private image must not sit in a shared cache.
-    # An hour, not forever: a takedown has to reach browser and CDN caches.
-    cache = "public, max-age=3600" if public else "private, max-age=3600"
+        return _image_missing()
+    # Content-addressed: the bytes behind a name never change, so the name is the ETag.
+    headers = {"cache-control": cdn.image_cache_control(public), "etag": f'"{sha}.{ext}"'}
+    if dl is not None:
+        # A download is a different response for the same path; keep it out of shared
+        # caches, so purging the plain URL is all a takedown needs.
+        headers["cache-control"] = cdn.image_cache_control(False)
+        headers["content-disposition"] = f'attachment; filename="{cdn.download_name(dl)}.{ext}"'
+    elif request.headers.get("if-none-match", "") in (headers["etag"], f"W/{headers['etag']}"):
+        return Response(b"", status_code=304, headers=headers)
     return Response(
         path.read_bytes(),
         media_type="image/png" if ext == "png" else "image/webp",
-        headers={"cache-control": cache},
+        headers=headers,
+    )
+
+
+def _image_missing() -> Response:
+    # Whether an image exists depends on who asks; no cache may keep the answer.
+    return Response(
+        "Not found", status_code=404, media_type="text/plain", headers={"cache-control": "no-store"}
     )
 
 
