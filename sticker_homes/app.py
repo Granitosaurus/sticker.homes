@@ -97,6 +97,7 @@ def _configure_jinja(engine: JinjaTemplateEngine) -> None:
     env.filters.update(human=human, mb=mb)
     env.globals.update(
         home_url=services.home_url,
+        home_visibility=services.home_visibility,
         sticker_detail=services.sticker_detail,
         claim_kinds=services.CLAIM_KINDS,
     )

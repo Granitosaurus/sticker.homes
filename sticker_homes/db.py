@@ -114,6 +114,16 @@ CREATE TABLE IF NOT EXISTS homes (
     is_public   INTEGER NOT NULL DEFAULT 0,
     hidden      INTEGER NOT NULL DEFAULT 0,      -- admin takedown
     options     TEXT NOT NULL DEFAULT '{}',      -- unused since v3 (options live on sheets)
+    -- Directory listing of a public home (open houses, profiles, front page, sitemap):
+    --   unlisted  only reachable by its link (the default)
+    --   pending   the owner asked to be listed; waiting for an admin
+    --   listed    an admin approved it
+    --   rejected  the admin said no (listing_note says why); still unlisted
+    listing              TEXT NOT NULL DEFAULT 'unlisted',
+    listing_note         TEXT NOT NULL DEFAULT '',
+    listing_requested_at TEXT,
+    listing_reviewed_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    listing_reviewed_at  TEXT,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL,
     UNIQUE (owner_id, slug)
@@ -243,9 +253,10 @@ def _dict_factory(cursor: sqlite3.Cursor, row: tuple) -> dict:
 SCHEMA_POST = """
 CREATE INDEX IF NOT EXISTS exports_sheet ON exports (sheet_id);
 CREATE INDEX IF NOT EXISTS exports_status ON exports (status);
+CREATE INDEX IF NOT EXISTS homes_listing ON homes (listing);
 """
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def _migrate(conn: sqlite3.Connection, version: int) -> None:
@@ -266,6 +277,37 @@ def _migrate(conn: sqlite3.Connection, version: int) -> None:
             conn.execute("ALTER TABLE exports ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
         if "shas" not in cols:
             conn.execute("ALTER TABLE exports ADD COLUMN shas TEXT")
+    if version < 6:
+        _home_listing(conn)
+
+
+def _home_listing(conn: sqlite3.Connection) -> None:
+    """v6: public homes are only in directories once an admin approves their listing.
+
+    Public homes made only of public-library stickers stay listed. A public home that
+    shows any of its owner's own (non-library) stickers goes to the admin queue first,
+    since those were never reviewed. Private homes start unlisted.
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(homes)")}
+    for name, ddl in (
+        ("listing", "TEXT NOT NULL DEFAULT 'unlisted'"),
+        ("listing_note", "TEXT NOT NULL DEFAULT ''"),
+        ("listing_requested_at", "TEXT"),
+        ("listing_reviewed_by", "INTEGER REFERENCES users(id) ON DELETE SET NULL"),
+        ("listing_reviewed_at", "TEXT"),
+    ):
+        if name not in cols:
+            conn.execute(f"ALTER TABLE homes ADD COLUMN {name} {ddl}")
+    conn.execute(
+        """UPDATE homes SET
+             listing = CASE WHEN EXISTS (
+                 SELECT 1 FROM home_stickers hs JOIN stickers s ON s.id = hs.sticker_id
+                 WHERE hs.home_id = homes.id AND (s.status != 'public' OR s.hidden = 1))
+               THEN 'pending' ELSE 'listed' END,
+             listing_requested_at = ?
+           WHERE is_public = 1""",
+        (iso(now()),),
+    )
 
 
 def _homes_to_sheets(conn: sqlite3.Connection) -> None:

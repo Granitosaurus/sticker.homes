@@ -3,6 +3,7 @@
 {% block title %}{{ home.title }} · @{{ home.owner_acct }} · {{ site_name }}{% endblock %}
 {% block description %}{{ home.blurb or (home.title ~ ': a sticker home by @' ~ home.owner_acct) }}{% endblock %}
 {% block head %}
+{% if not listed %}<meta name="robots" content="noindex" />{% endif %}
 <meta property="og:title" content="{{ home.emoji }} {{ home.title }}" />
 <meta property="og:description" content="{{ stickers | length }} sticker designs by @{{ home.owner_acct }} on {{ site_name }}" />
 <meta property="og:url" content="{{ share_url }}" />
@@ -16,7 +17,8 @@
       <div class="flex-1 min-w-0">
         <h1 class="font-display text-4xl md:text-5xl break-words">{% if home.emoji %}{{ home.emoji }} {% endif %}{{ home.title }}</h1>
         <p class="mt-1 opacity-80">a home by <a class="underline font-semibold" href="/user/{{ home.owner_acct }}">@{{ home.owner_acct }}</a>
-          {% if not home.is_public %}<span class="badge badge-sm ml-1">private: only you can see this</span>{% endif %}
+          {% if not home.is_public %}<span class="badge badge-sm ml-1">private: only you can see this</span>
+          {% elif is_owner and not listed %}<span class="badge badge-sm ml-1">{{ 'listing in review' if home.listing == 'pending' else 'link only' }}: not in Open houses</span>{% endif %}
           {% if home.hidden %}<span class="badge badge-error badge-sm ml-1">hidden by an admin</span>{% endif %}</p>
         {% if home.blurb %}<p class="mt-3 max-w-prose whitespace-pre-line">{{ home.blurb }}</p>{% endif %}
       </div>

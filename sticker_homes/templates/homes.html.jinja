@@ -1,5 +1,5 @@
 {% extends "base.html.jinja" %}
-{% from "_macros.html.jinja" import house %}
+{% from "_macros.html.jinja" import house, home_badge, visibility_picker %}
 {% block title %}My homes · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="grid lg:grid-cols-[1fr_340px] gap-8 items-start">
@@ -11,7 +11,7 @@
       <div>
         {{ house(h, covers) }}
         <div class="flex items-center justify-between mt-2 text-sm">
-          <span class="badge {{ 'badge-success' if h.is_public else 'badge-ghost' }} badge-sm">{{ 'public' if h.is_public else 'private' }}{{ ' · hidden by admin' if h.hidden }}</span>
+          <span>{{ home_badge(h) }}</span>
           <a class="btn btn-xs btn-pop bg-base-100" href="{{ home_url(h) }}/edit">Edit</a>
         </div>
         <p class="text-xs text-base-content/60 mt-1">{{ h.sticker_count }} sticker{{ 's' if h.sticker_count != 1 }} · {{ h.sheet_count }} sheet{{ 's' if h.sheet_count != 1 }}</p>
@@ -44,6 +44,7 @@
           {% endfor %}
         </div>
       </fieldset>
+      {{ visibility_picker('private') }}
       <button class="btn btn-primary w-full btn-pop">Build it</button>
     </form>
   </aside>

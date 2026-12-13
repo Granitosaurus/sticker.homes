@@ -30,6 +30,38 @@
 {% else %}<span class="badge badge-ghost badge-sm">private</span>{% endif %}
 {%- endmacro %}
 
+{# Where a home shows up, for its owner: private, link only, listing in review/declined, listed. #}
+{% macro home_badge(h) -%}
+{% if not h.is_public %}<span class="badge badge-ghost badge-sm">private</span>
+{% elif h.listing == 'listed' %}<span class="badge badge-success badge-sm">listed</span>
+{% elif h.listing == 'pending' %}<span class="badge badge-warning badge-sm">listing in review</span>
+{% elif h.listing == 'rejected' %}<span class="badge badge-info badge-sm" title="{{ h.listing_note }}">link only · declined</span>
+{% else %}<span class="badge badge-info badge-sm">link only</span>{% endif %}
+{%- if h.hidden %}<span class="badge badge-error badge-sm ml-1">hidden by admin</span>{% endif %}
+{%- endmacro %}
+
+{# The private / link only / listed choice, on the new-home form and in home settings. #}
+{% macro visibility_picker(current, home=none) -%}
+<fieldset class="space-y-2">
+  <legend class="text-sm font-semibold mb-1">Who can see it</legend>
+  {% for key, title, desc in [
+    ('private', 'Private', 'Only you.'),
+    ('unlisted', 'Public, link only', 'Anyone with the link can see it and download its last built sheet, your own private stickers included. Not in Open houses, your profile or search engines.'),
+    ('listed', 'Public and listed', 'Also in Open houses and on your profile, after an admin checks it. The link works right away.'),
+  ] %}
+  <label class="flex items-start gap-3 p-3 rounded-xl bg-base-200 cursor-pointer">
+    <input type="radio" name="visibility" value="{{ key }}" class="radio radio-sm radio-primary mt-0.5" {{ 'checked' if key == current }} />
+    <span class="text-sm"><strong>{{ title }}</strong>: {{ desc }}
+      {% if key == 'listed' and home %}
+        {% if home.is_public and home.listing == 'pending' %}<span class="block mt-1 text-warning">Waiting for an admin.</span>
+        {% elif home.is_public and home.listing == 'listed' %}<span class="block mt-1 text-success">Approved. Adding your own stickers that aren't in the public library sends it back for a look.</span>
+        {% elif home.listing == 'rejected' %}<span class="block mt-1 text-base-content/70">An admin declined the last request{% if home.listing_note %}: “{{ home.listing_note }}”{% endif %}. Pick this again to ask once more.</span>{% endif %}
+      {% endif %}</span>
+  </label>
+  {% endfor %}
+</fieldset>
+{%- endmacro %}
+
 {# A like toggle for a public home. Anonymous visitors get a link to log in; owners just see the count. #}
 {% macro like_button(home, liked, user) -%}
 {% if user and user.id != home.owner_id %}

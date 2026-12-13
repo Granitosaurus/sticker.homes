@@ -1,4 +1,5 @@
 {% extends "base.html.jinja" %}
+{% from "_macros.html.jinja" import home_badge, visibility_picker %}
 {% block title %}Editing {{ home.title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <div id="home-editor" data-home-id="{{ home.id }}">
@@ -7,7 +8,7 @@
     <div class="min-w-0">
       <h1 class="font-display text-3xl truncate">{% if home.emoji %}{{ home.emoji }} {% endif %}{{ home.title }}</h1>
       <p class="text-sm text-base-content/70">
-        <span class="badge badge-sm {{ 'badge-success' if home.is_public else 'badge-ghost' }}">{{ 'public' if home.is_public else 'private' }}</span>
+        {{ home_badge(home) }}
         <a class="link ml-1" href="{{ home_url(home) }}">view page</a>
       </p>
     </div>
@@ -87,10 +88,7 @@
           </label>
           {% endfor %}
         </div>
-        <label class="flex items-start gap-3 p-3 rounded-xl bg-base-200">
-          <input type="checkbox" name="is_public" class="toggle toggle-success mt-0.5" {{ 'checked' if home.is_public }} />
-          <span class="text-sm"><strong>Public</strong>: anyone with the link can see this home and download its last built sheet, including your own private stickers in it.</span>
-        </label>
+        {{ visibility_picker(home_visibility(home), home) }}
         <div class="flex gap-2 justify-end">
           <button type="button" class="btn" data-close>Cancel</button>
           <button class="btn btn-primary">Save</button>
