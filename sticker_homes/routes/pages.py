@@ -13,7 +13,7 @@ from litestar.params import Body, FromPath, FromQuery
 from litestar.response import Redirect, Template
 
 from .. import db, generators, services, storage
-from ..config import settings
+from ..config import TERMS_UPDATED, settings
 from ..web import client_ip, flash, render, require_login, write_rate_limit
 
 Form = Annotated[dict[str, str], Body(media_type=RequestEncodingType.URL_ENCODED)]
@@ -49,6 +49,17 @@ def index(request: Request, user: NamedDependency[dict | None]) -> Template:
 @get("/about", sync_to_thread=True)
 def about(request: Request, user: NamedDependency[dict | None]) -> Template:
     return render(request, "about.html.jinja", user=user)
+
+
+@get("/terms", sync_to_thread=True)
+def terms(request: Request, user: NamedDependency[dict | None]) -> Template:
+    return render(
+        request,
+        "terms.html.jinja",
+        user=user,
+        terms_updated=TERMS_UPDATED,
+        contact_email=settings.contact_email,
+    )
 
 
 # --------------------------------------------------------------------- open houses
@@ -477,6 +488,7 @@ router = Router(
     route_handlers=[
         index,
         about,
+        terms,
         open_houses,
         library_page,
         generate_index,

@@ -21,6 +21,8 @@ SOCIAL_URL = "https://mastodon.art/@stickerhomes"
 # The only scope we ask a user for: read their public profile. The site never
 # posts, follows or messages as a logged-in user.
 MASTODON_SCOPES = "read:accounts"
+# Shown at the top of /terms. Change it whenever the wording of the terms changes.
+TERMS_UPDATED = "13 December 2026"
 
 
 @dataclass(slots=True)
