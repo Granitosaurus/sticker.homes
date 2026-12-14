@@ -955,3 +955,95 @@ def test_sticker_detail_and_library_link(client):
     for sid in (mine["id"], 999999):
         page = client.get(f"/library?sticker={sid}").text
         assert "sticker-tile highlight" not in page and "secret" not in page
+
+
+def test_sticker_ids_are_never_reused(client):
+    # A printed QR code points at an id for good: deleting the newest sticker must not
+    # hand its id to the next one (plain sqlite rowids would).
+    alice = make_user()
+    login_as(client, alice)
+    first = upload(client, ("a.png", png_bytes()))["added"][0]
+    with db.connect() as conn:
+        services.delete_sticker(conn, alice, first["id"])
+    second = upload(client, ("b.png", png_bytes((0, 255, 0, 255))))["added"][0]
+    assert second["id"] > first["id"]
+
+
+def test_short_sticker_link_redirects_to_the_library(client):
+    r = client.get("/s/42", follow_redirects=False)
+    assert r.status_code in (301, 302, 307) and r.headers["location"] == "/library?sticker=42"
+    # an unknown or private sticker lands on the library with a note, not an error page
+    page = client.get("/s/42", follow_redirects=True).text
+    assert "isn&#39;t in the public library" in page or "isn't in the public library" in page
+
+
+def test_sticker_description(client):
+    alice = make_user()
+    login_as(client, alice)
+    s = upload(client, ("cat.png", png_bytes()))["added"][0]
+    h = {"x-csrftoken": csrf(client, "/library?tab=mine")}
+    r = client.patch(
+        f"/api/stickers/{s['id']}",
+        json={"description": "  Drawn on a  train.\n\x00Enjoy!  " + "x" * 400},
+        headers=h,
+    )
+    text = r.json()["sticker"]["description"]
+    assert text.startswith("Drawn on a train. Enjoy!") and len(text) == services.DESCRIPTION_MAX
+    with db.connect() as conn:
+        conn.execute("UPDATE stickers SET status = 'public' WHERE id = ?", (s["id"],))
+    # the popup shows it, and editing it sends a public sticker back to review
+    with db.read() as conn:
+        detail = services.sticker_detail(services.get_sticker(conn, s["id"]))
+    assert detail["description"] == text
+    r = client.patch(f"/api/stickers/{s['id']}", json={"description": "new"}, headers=h)
+    assert r.json()["sticker"]["status"] == "pending"
+
+
+def test_back_print_puts_a_code_behind_each_big_enough_sticker():
+    import numpy as np
+
+    from sticker_homes import backprint, pipeline
+
+    opts = pipeline.Options(backprint=True, qr_base="https://sticker.homes", workers=1, dpi=360)
+    art = Image.new("RGBA", (400, 400), (255, 0, 0, 255))
+    big = pipeline.prepare(pipeline.Spec(name="big", path=None, size_mm=40, count=1), opts, img=art)
+    tiny = pipeline.prepare(pipeline.Spec(name="t", path=None, size_mm=3, count=1), opts, img=art)
+    big, tiny = (
+        pipeline.replace(big, sticker_id=35),
+        pipeline.replace(tiny, sticker_id=36),
+    )
+    W, H = 400, 600
+    pg = [(big, 0, 10.0, 20.0), (tiny, 0, 60.0, 20.0)]
+    back, placed, skipped = backprint.render_back(pg, opts, (W * 4, H * 4))
+    assert (placed, skipped) == (1, 1)
+    dark = np.asarray(back.convert("L")) < 128
+    ys, xs = np.nonzero(dark)
+    # mirrored across the page: the front sticker sits at x = 10 mm .. 50 mm
+    mm = 360 / 25.4
+    cx_back = (xs.min() + xs.max()) / 2
+    expect = W * 4 - (10 + 20) * mm
+    assert abs(cx_back - expect) < 3 * mm
+    # a version-2 code at 4 dots per module is 100 dots (~7 mm) wide
+    assert xs.max() - xs.min() + 1 == 100
+    assert backprint.code_url("https://sticker.homes/", 35) == "HTTPS://STICKER.HOMES/S/35"
+
+
+def test_back_print_option_only_changes_the_spec_when_on(client):
+    alice = make_user()
+    login_as(client, alice)
+    s = upload(client, ("a.png", png_bytes()))["added"][0]
+    with db.connect() as conn:
+        home = services.create_home(conn, alice, "H")
+        services.add_home_stickers(conn, alice, home["id"], [s["id"]])
+        sheet = services.create_sheet(conn, alice, home["id"])
+        plain = services.export_spec(conn, sheet)
+        # off: same spec as before the option existed, so old builds stay "current"
+        assert "backprint" not in plain["options"] and "qr_base" not in plain
+        assert all("id" not in it for it in plain["items"])
+        sheet = services.get_sheet(conn, sheet["id"])
+        services.save_sheet_items(
+            conn, alice, sheet["id"], [{"sticker": s["id"], "size": 40}], {"backprint": True}
+        )
+        spec = services.export_spec(conn, services.get_sheet(conn, sheet["id"]))
+    assert spec["options"]["backprint"] is True and spec["qr_base"]
+    assert [it["id"] for it in spec["items"]] == [s["id"]]

@@ -126,6 +126,7 @@ STICKER_STATUSES = ("private", "pending", "public", "rejected")
 NAME_MAX = 60
 TAGS_MAX = 120
 CREDIT_MAX = 200
+DESCRIPTION_MAX = 280
 # key: (short label, what it allows). The default is the most permissive one.
 LICENSES = {
     "cc0": ("CC0", "Public domain: anyone can use it for anything"),
@@ -366,6 +367,7 @@ def update_sticker(
     tags: str | None = None,
     credit: str | None = None,
     license: str | None = None,
+    description: str | None = None,
 ) -> dict:
     """Partial update: fields left as None keep their value."""
     s = owned_sticker(conn, user, sticker_id)
@@ -378,16 +380,20 @@ def update_sticker(
         clean_tags(tags) if tags is not None else s["tags"],
         clean_text(credit, CREDIT_MAX) if credit is not None else s["credit"],
         license if license is not None else s["license"],
+        clean_text(re.sub(r"[\r\n\t]+", " ", description), DESCRIPTION_MAX)
+        if description is not None
+        else s["description"],
     )
-    changed = new != (s["name"], s["tags"], s["credit"], s["license"])
+    changed = new != (s["name"], s["tags"], s["credit"], s["license"], s["description"])
     shared = s["status"] in ("pending", "public")
     if shared and new[3] in CREDIT_LICENSES and not new[2]:
         raise InputError(f"{LICENSES[new[3]][0]} needs a credit: add who made it.")
     # Edits to a sticker in the public library are reviewed again.
     status = "pending" if changed and s["status"] == "public" else s["status"]
     conn.execute(
-        "UPDATE stickers SET name = ?, tags = ?, credit = ?, license = ?, status = ?,"
-        " submitted_at = CASE WHEN ? != status THEN ? ELSE submitted_at END WHERE id = ?",
+        "UPDATE stickers SET name = ?, tags = ?, credit = ?, license = ?, description = ?,"
+        " status = ?, submitted_at = CASE WHEN ? != status THEN ? ELSE submitted_at END"
+        " WHERE id = ?",
         (*new, status, status, db.iso(db.now()), s["id"]),
     )
     return get_sticker(conn, s["id"])
@@ -610,6 +616,7 @@ def sticker_json(s: dict, user: dict | None) -> dict:
         "hidden": bool(s["hidden"]),
         "tags": s["tags"],
         "credit": s["credit"],
+        "description": s["description"],
         "license": s["license"],
         "owner": s["owner_acct"],
         "likes": s["like_count"],
@@ -629,6 +636,7 @@ def sticker_detail(s: dict) -> dict:
         "w": s["width"],
         "h": s["height"],
         "credit": s["credit"],
+        "description": s["description"],
         "owner": s["owner_acct"],
         "tags": s["tags"].split(),
         "license": label,
@@ -663,7 +671,7 @@ OPTION_LIMITS = {
     "margin": (10.0, 5.0, 30.0),
     "angle_step": (15.0, 5.0, 90.0),
 }
-BOOL_OPTIONS = {"rotate": True, "fill": False}
+BOOL_OPTIONS = {"rotate": True, "fill": False, "backprint": False}
 
 HOME_SELECT = """
 SELECT h.*, u.acct AS owner_acct, u.display_name AS owner_name, u.avatar_url AS owner_avatar,
@@ -1346,12 +1354,17 @@ KEEP_EXPORT_DAYS = 14
 
 def export_spec(conn: sqlite3.Connection, sheet: dict) -> dict:
     """Everything that determines the PDF, with unusable entries dropped."""
+    options = sheet_options(sheet)
+    back = options["backprint"]
+    if not back:
+        del options["backprint"]  # keeps the hash of sheets built before the option existed
     items = []
     for it in sheet_items(conn, sheet["id"]):
         if not _item_usable_for(it, sheet["owner_id"]):
             continue
         items.append(
             {
+                **({"id": it["sticker_id"]} if back else {}),
                 "sha": it["image_sha"],
                 "name": it["name"],
                 "size": it["size_mm"],
@@ -1360,7 +1373,10 @@ def export_spec(conn: sqlite3.Connection, sheet: dict) -> dict:
                 "border": json.loads(it["border"] or "{}"),
             }
         )
-    return {"items": items, "options": sheet_options(sheet), "v": 1}
+    spec = {"items": items, "options": options, "v": 1}
+    if back:
+        spec["qr_base"] = settings.base_url  # the address the back-print codes point at
+    return spec
 
 
 def spec_hash(spec: dict) -> str:

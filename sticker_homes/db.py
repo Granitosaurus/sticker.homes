@@ -14,7 +14,31 @@ from pathlib import Path
 
 from .config import settings
 
-SCHEMA = """
+# AUTOINCREMENT: a printed QR code points at a sticker id for good, so a deleted
+# sticker's id must never be handed to a new one (plain rowids reuse the top id).
+STICKERS_TABLE = """CREATE TABLE IF NOT EXISTS {name} (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    image_sha    TEXT NOT NULL REFERENCES images(sha),
+    name         TEXT NOT NULL,
+    tags         TEXT NOT NULL DEFAULT '',       -- space separated, lower-case
+    source_url   TEXT NOT NULL DEFAULT '',       -- where an URL upload came from
+    credit       TEXT NOT NULL DEFAULT '',       -- artist / attribution, shown in the library
+    description  TEXT NOT NULL DEFAULT '',       -- short note from the creator, shown in the popup
+    license      TEXT NOT NULL DEFAULT 'cc0',    -- key of services.LICENSES
+    status       TEXT NOT NULL DEFAULT 'private',
+    review_note  TEXT NOT NULL DEFAULT '',
+    reviewed_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at  TEXT,
+    submitted_at TEXT,
+    hidden       INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL,
+    UNIQUE (owner_id, image_sha)
+);
+"""
+
+SCHEMA = (
+    """
 CREATE TABLE IF NOT EXISTS mastodon_apps (
     instance      TEXT PRIMARY KEY,
     client_id     TEXT NOT NULL,
@@ -60,25 +84,9 @@ CREATE TABLE IF NOT EXISTS images (
 --   rejected the admin said no (review_note says why); still private
 -- `hidden` is an admin takedown (claims): unusable and unserved for everyone
 -- but the owner and admins, whatever the status.
-CREATE TABLE IF NOT EXISTS stickers (
-    id           INTEGER PRIMARY KEY,
-    owner_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    image_sha    TEXT NOT NULL REFERENCES images(sha),
-    name         TEXT NOT NULL,
-    tags         TEXT NOT NULL DEFAULT '',       -- space separated, lower-case
-    source_url   TEXT NOT NULL DEFAULT '',       -- where an URL upload came from
-    credit       TEXT NOT NULL DEFAULT '',       -- artist / attribution, shown in the library
-    license      TEXT NOT NULL DEFAULT 'cc0',    -- key of services.LICENSES
-    status       TEXT NOT NULL DEFAULT 'private',
-    review_note  TEXT NOT NULL DEFAULT '',
-    reviewed_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    reviewed_at  TEXT,
-    submitted_at TEXT,
-    hidden       INTEGER NOT NULL DEFAULT 0,
-    created_at   TEXT NOT NULL,
-    UNIQUE (owner_id, image_sha)
-);
-CREATE INDEX IF NOT EXISTS stickers_owner ON stickers (owner_id);
+"""
+    + STICKERS_TABLE.format(name="stickers")
+    + """CREATE INDEX IF NOT EXISTS stickers_owner ON stickers (owner_id);
 CREATE INDEX IF NOT EXISTS stickers_status ON stickers (status);
 CREATE INDEX IF NOT EXISTS stickers_image ON stickers (image_sha);
 
@@ -215,6 +223,7 @@ CREATE TABLE IF NOT EXISTS claims (
 CREATE INDEX IF NOT EXISTS claims_status ON claims (status);
 CREATE INDEX IF NOT EXISTS claims_ip ON claims (ip_hash, created_at);
 """
+)
 
 
 def now() -> datetime:
@@ -245,7 +254,7 @@ CREATE INDEX IF NOT EXISTS exports_sheet ON exports (sheet_id);
 CREATE INDEX IF NOT EXISTS exports_status ON exports (status);
 """
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def _migrate(conn: sqlite3.Connection, version: int) -> None:
@@ -266,6 +275,32 @@ def _migrate(conn: sqlite3.Connection, version: int) -> None:
             conn.execute("ALTER TABLE exports ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
         if "shas" not in cols:
             conn.execute("ALTER TABLE exports ADD COLUMN shas TEXT")
+    if version < 6:
+        _stickers_autoincrement(conn)
+
+
+def _stickers_autoincrement(conn: sqlite3.Connection) -> None:
+    """v6: stickers gets AUTOINCREMENT and a `description` column.
+
+    SQLite can't add AUTOINCREMENT in place, so rebuild the table the documented
+    way (create, copy, drop, rename) with foreign keys off, then recreate its
+    indexes and FTS triggers, which went with the old table. The FTS index is
+    keyed by rowid, which the copy keeps. A fresh database already has both.
+    """
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'stickers'").fetchone()
+    if not sql or "AUTOINCREMENT" in sql[0].upper():
+        return
+    if conn.in_transaction:  # earlier steps may have left one open
+        conn.execute("COMMIT")
+    conn.execute("PRAGMA foreign_keys=OFF")
+    cols = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(stickers)"))
+    conn.execute("BEGIN")  # all or nothing: a half-done rebuild would lose the stickers table
+    conn.execute(STICKERS_TABLE.format(name="stickers_new").replace(" IF NOT EXISTS", ""))
+    conn.execute(f"INSERT INTO stickers_new ({cols}) SELECT {cols} FROM stickers")
+    conn.execute("DROP TABLE stickers")
+    conn.execute("ALTER TABLE stickers_new RENAME TO stickers")
+    conn.execute("COMMIT")
+    conn.executescript(SCHEMA)  # idempotent: puts back the indexes and triggers
 
 
 def _homes_to_sheets(conn: sqlite3.Connection) -> None:

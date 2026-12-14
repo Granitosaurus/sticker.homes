@@ -344,7 +344,7 @@
       el.min = min; el.max = max; el.value = state.opts[k];
       el.oninput = () => { if (el.value !== "") { state.opts[k] = Math.min(Math.max(+el.value, min), max); save(); } };
     }
-    for (const k of ["rotate", "fill"]) {
+    for (const k of ["rotate", "fill", "backprint"]) {
       const el = $(k);
       el.checked = !!state.opts[k];
       el.onchange = () => { state.opts[k] = el.checked; save(); };

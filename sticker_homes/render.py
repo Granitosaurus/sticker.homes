@@ -53,6 +53,7 @@ def run_job(job_dir: Path) -> dict:
                 count=int(it["count"]),
                 fx=pipeline.clean_fx(it.get("fx")) if it.get("fx") else None,
                 border=it.get("border") or {},
+                sticker_id=int(it.get("id") or 0),
             )
         )
     logs: list[str] = []
@@ -107,6 +108,8 @@ def _job_payload(spec: dict) -> dict:
         "angle_step": o["angle_step"],
         "rotate": o["rotate"],
         "fill": o["fill"],
+        "backprint": bool(o.get("backprint")),
+        "qr_base": spec.get("qr_base", ""),
         "dpi": base.dpi,
         "workers": settings.render_workers,
     }

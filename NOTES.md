@@ -195,3 +195,23 @@ Why things are the way they are. First iteration: 2026-12-06.
 - Parts must not use `style` attributes (CSP). Use a class defined in both app.css and `generators.STYLE`.
 - To add a generator: write a build script (see `scripts/genlib.py`) that emits the same JSON shape.
 
+
+## Sticker ids, short links and back-print QR codes
+
+- A QR code on a printed sheet points at `/s/<id>` for good, so **sticker ids must never be
+  reused**. `stickers.id` is `AUTOINCREMENT` since schema v6 (plain rowids hand the top id to the
+  next insert after a delete). The v6 migration rebuilds the table (create, copy, drop, rename,
+  indexes and FTS triggers back); ids deleted *before* it can't be protected, but nothing was printed
+  then. `/s/<id>` redirects to `/library?sticker=<id>`; a private or removed sticker lands on the
+  library with a note.
+- `stickers.description` (280 chars, one line): shown in the popup, edited inline in "Mine". Editing
+  it sends a public sticker back to review, like name/credit/tags.
+- Sheet option `backprint` (`backprint.py`): the PDF gets front, back, front, back pages. Each code
+  is placed at the middle of the sticker's biggest inscribed circle, mirrored across the page
+  (long-edge flip) but not itself mirrored. The URL is upper-cased so QR alphanumeric mode applies;
+  error correction Q keeps ids up to 5 digits at version 2 (25x25), 4 dots per module at 360 dpi
+  (about 7 mm). A 3-dot version-1 code was read fine by a phone on dex's inkjet. Stickers whose
+  circle is smaller than the code plus 1 mm of registration slack get none (about under 12 mm).
+- Old builds stay "current": the spec only gains `backprint`, item `id`s and `qr_base` when the
+  option is on. Back pages aren't in the preview thumbnails (previews list front pages only).
+- Not done: a human-readable URL printed under the code, a short-edge flip option.
