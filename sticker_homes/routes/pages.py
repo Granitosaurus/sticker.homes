@@ -98,6 +98,12 @@ def open_houses(
 # ----------------------------------------------------------------------- library
 
 
+@get("/s/{sticker_id:int}", sync_to_thread=False)
+def sticker_link(sticker_id: FromPath[int]) -> Redirect:
+    """The short, permanent address of a sticker (printed as a QR code on sheet backs)."""
+    return Redirect(f"/library?sticker={sticker_id}")
+
+
 @get("/library", sync_to_thread=True)
 def library_page(
     request: Request,
@@ -117,6 +123,8 @@ def library_page(
             if not found and (found := services.library_sticker(conn, sticker)):
                 stickers = [found, *stickers]
             highlight = sticker if found else 0
+            if not found:
+                flash(request, "That sticker isn't in the public library (private, or taken down).")
         use = services.usage(conn, user) if user else None
         liked = services.liked_sticker_ids(conn, user, [s["id"] for s in stickers])
     return render(
@@ -132,6 +140,7 @@ def library_page(
         max_upload_mb=settings.max_upload_mb,
         max_files=MAX_FILES,
         licenses=services.LICENSES,
+        description_max=services.DESCRIPTION_MAX,
         sorts=services.SORTS,
         sort=sort if sort in services.SORTS else "",
     )
@@ -491,6 +500,7 @@ router = Router(
         terms,
         open_houses,
         library_page,
+        sticker_link,
         generate_index,
         generate_page,
         upload,

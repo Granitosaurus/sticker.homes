@@ -222,5 +222,5 @@ def test_migration_keeps_public_homes_listed(client):
     db.init_db()
     with db.read() as conn:
         got = {t: services.get_home(conn, i)["listing"] for t, i in ids.items()}
-        assert conn.execute("PRAGMA user_version").fetchone()["user_version"] == 6
+        assert conn.execute("PRAGMA user_version").fetchone()["user_version"] == db.SCHEMA_VERSION
     assert got == {"Library": "listed", "Own": "listed", "Private": "unlisted"}

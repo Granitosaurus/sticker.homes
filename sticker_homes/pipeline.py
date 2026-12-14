@@ -18,13 +18,15 @@ import math
 import os
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import img2pdf
 import numpy as np
 from PIL import Image
 from scipy import ndimage
+
+from . import backprint
 
 A4_MM = (210.0, 297.0)
 ALPHA_CUTOFF = 40  # alpha below this is treated as empty (drop shadows, halos)
@@ -62,6 +64,8 @@ class Options:
     fill: bool = False
     grid: float = 0.5  # nesting resolution, mm
     workers: int = 4  # processes for the layout strategies
+    backprint: bool = False  # add a back page per sheet with a QR code behind each sticker
+    qr_base: str = ""  # site address the back-print codes point at
 
 
 @dataclass
@@ -73,6 +77,7 @@ class Spec:
     fx: dict | None = None
     border: dict | None = None
     loader: Callable[[], Image.Image] | None = field(default=None, repr=False)
+    sticker_id: int = 0  # library id, for the back-print QR code
 
 
 # ---------------------------------------------------------------- sticker prep
@@ -90,6 +95,7 @@ class Sticker:
     name: str
     image: Image.Image  # RGBA at print resolution: art + its one outline, trimmed
     shape: np.ndarray  # bool, same size as image: everything up to the outline's outer edge
+    sticker_id: int = 0
 
 
 def load_rgba(path: Path) -> Image.Image:
@@ -829,7 +835,7 @@ def nest(stickers, opts: Options):
 def render(pages, opts: Options, out: Path):
     px_per_mm = opts.dpi / 25.4
     W, H = round(A4_MM[0] * px_per_mm), round(A4_MM[1] * px_per_mm)
-    sheets, rotated = [], {}
+    sheets, backs, rotated = [], [], {}
     for pg in pages:
         sheet = Image.new("RGBA", (W, H), (255, 255, 255, 255))
         for st, angle, x_mm, y_mm in pg:
@@ -845,18 +851,30 @@ def render(pages, opts: Options, out: Path):
                 sheet, rotated[key], x, y
             )
         sheets.append(sheet.convert("RGB"))
+        if opts.backprint:
+            back, placed, skipped = backprint.render_back(pg, opts, (W, H))
+            backs.append(back)
+            log(
+                f"back print: {placed} QR codes"
+                + (f", {skipped} stickers too small" if skipped else "")
+            )
     out.parent.mkdir(parents=True, exist_ok=True)
-    pngs = []
+    pngs, pdf_pages = [], []
     for i, s in enumerate(sheets, 1):
         p = out.with_name(f"{out.stem}-p{i}.png")
         s.save(p, dpi=(opts.dpi, opts.dpi))
         pngs.append(p)
+        pdf_pages.append(p)
+        if backs:  # front, back, front, back: the order a duplex printer takes
+            pb = out.with_name(f"{out.stem}-p{i}-back.png")
+            backs[i - 1].save(pb, dpi=(opts.dpi, opts.dpi))
+            pdf_pages.append(pb)
     # img2pdf embeds the PNGs losslessly (Pillow's PDF writer re-encodes as JPEG)
     # on pages of exactly A4, whatever the dpi.
     a4 = img2pdf.get_layout_fun(
         (img2pdf.mm_to_pt(A4_MM[0]), img2pdf.mm_to_pt(A4_MM[1])), fit=img2pdf.FitMode.into
     )
-    out.write_bytes(img2pdf.convert([str(p) for p in pngs], layout_fun=a4))
+    out.write_bytes(img2pdf.convert([str(p) for p in pdf_pages], layout_fun=a4))
     return pngs
 
 
@@ -882,7 +900,11 @@ def build(specs: list[Spec], opts: Options, out: Path):
     # Threads, joined before nest() forks. numpy, scipy and Pillow mostly let go
     # of the GIL, so this about halves the time.
     with ThreadPoolExecutor(max(1, min(os.cpu_count() or 1, opts.workers))) as ex:
-        stickers = list(ex.map(lambda sp: (prepare(sp, opts), sp.count), specs))
+        stickers = list(
+            ex.map(
+                lambda sp: (replace(prepare(sp, opts), sticker_id=sp.sticker_id), sp.count), specs
+            )
+        )
     pages = nest(stickers, opts)
     pngs = render(pages, opts, out)
     log(f"wrote {len(pages)} page{'s' * (len(pages) > 1)}")

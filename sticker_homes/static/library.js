@@ -42,7 +42,7 @@
   function adopt(tile, s) {
     tile.dataset.status = s.status;
     tile.dataset.hidden = s.hidden ? "1" : "0";
-    for (const f of ["name", "credit", "license"]) {
+    for (const f of ["name", "credit", "description", "license"]) {
       const el = tile.querySelector(`[data-field="${f}"]`);
       if (el && document.activeElement !== el) el.value = s[f];
     }
@@ -173,21 +173,21 @@
     if (e.target.matches(".tag-input")) {
       if (["Enter", " ", ","].includes(e.key) && e.target.value.trim()) { e.preventDefault(); commitTag(tile, e.target); }
       else if (e.key === "Backspace" && !e.target.value) { const t = tagsOf(tile); if (t.length) setTags(tile, t.slice(0, -1)); }
-    } else if (e.target.matches("input[data-field]")) {
-      if (e.key === "Enter") e.target.blur();
+    } else if (e.target.matches("input[data-field], textarea[data-field]")) {
+      if (e.key === "Enter") { e.preventDefault(); e.target.blur(); }
       else if (e.key === "Escape") { e.target.value = e.target.dataset.orig ?? e.target.value; e.target.blur(); }
     }
   });
 
   root.addEventListener("focusin", e => {
-    if (e.target.matches("input[data-field]")) e.target.dataset.orig = e.target.value;
+    if (e.target.matches("input[data-field], textarea[data-field]")) e.target.dataset.orig = e.target.value;
   });
 
   root.addEventListener("focusout", async e => {
     const tile = e.target.closest("[data-sticker]");
     if (!tile) return;
     if (e.target.matches(".tag-input")) { if (e.target.value.trim()) commitTag(tile, e.target); }
-    else if (e.target.matches("input[data-field]") && e.target.value !== e.target.dataset.orig) {
+    else if (e.target.matches("input[data-field], textarea[data-field]") && e.target.value !== e.target.dataset.orig) {
       if (e.target.dataset.field === "name" && !e.target.value.trim()) { e.target.value = e.target.dataset.orig; return; }
       await patch(tile, {[e.target.dataset.field]: e.target.value});
     }

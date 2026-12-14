@@ -89,6 +89,7 @@
     <div class="art checker rounded-xl block" data-select role="checkbox" aria-checked="false" aria-label="Select {{ s.name }}" tabindex="0"><img class="die-cut" src="/img/{{ s.image_sha }}.webp" alt="" loading="lazy" /><span class="sel-mark" aria-hidden="true">✓</span><a class="open-link cursor-zoom-in" href="/img/{{ s.image_sha }}.png" data-detail="{{ sticker_detail(s) | tojson | forceescape }}" title="View larger" aria-label="View {{ s.name }} larger">⤢</a></div>
     <input class="inline-edit font-semibold" data-field="name" value="{{ s.name }}" maxlength="60" aria-label="Name" />
     <input class="inline-edit text-xs" data-field="credit" value="{{ s.credit }}" maxlength="200" placeholder="unknown author" aria-label="Credit" />
+    <textarea class="inline-edit text-xs resize-none" data-field="description" rows="2" maxlength="{{ description_max }}" placeholder="a short note about this sticker (shown when someone scans its QR code)" aria-label="Description">{{ s.description }}</textarea>
     <div class="tag-box" data-tags="{{ s.tags }}"></div>
     <div class="flex items-center gap-1 mt-1.5 flex-wrap">
       <button type="button" class="badge badge-sm cursor-pointer status-toggle" data-action="toggle" {% if s.hidden %}disabled{% endif %}></button>

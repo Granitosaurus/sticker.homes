@@ -484,7 +484,9 @@ def sticker_patch(
     data: Annotated[dict[str, Any], Body()],
 ) -> Response:
     fields = {
-        k: data[k] for k in ("name", "tags", "credit", "license") if isinstance(data.get(k), str)
+        k: data[k]
+        for k in ("name", "tags", "credit", "license", "description")
+        if isinstance(data.get(k), str)
     }
     return _sticker_op(user, sticker_id, lambda c, u, i: services.update_sticker(c, u, i, **fields))
 

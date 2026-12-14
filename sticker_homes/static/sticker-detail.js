@@ -19,6 +19,7 @@
       ...d,
       name: field("name").value,
       credit: field("credit").value,
+      description: field("description").value,
       tags: (tile.querySelector(".tag-box").dataset.tags || "").split(/\s+/).filter(Boolean),
       license: license.textContent,
       terms: license.title,
@@ -37,6 +38,8 @@
     big.src = full;
 
     $("name").textContent = d.name;
+    $("description").textContent = d.description || "";
+    $("description").hidden = !d.description;
     $("credit").textContent = d.credit;
     row("credit", d.credit);
     $("owner").textContent = `@${d.owner}`;
@@ -53,7 +56,7 @@
       return a;
     }));
     // Only approved stickers are in the library, so only they have a page to link to.
-    $("library").href = `/library?sticker=${d.id}`;
+    $("library").href = `/s/${d.id}`;
     $("library").hidden = !d.public || onLibrary;
     $("copy").hidden = !d.public;
     $("copy").textContent = "Copy link";
@@ -72,7 +75,7 @@
   });
 
   $("copy").addEventListener("click", async () => {
-    const url = `${location.origin}/library?sticker=${current.id}`;
+    const url = `${location.origin}/s/${current.id}`;
     try { await navigator.clipboard.writeText(url); $("copy").textContent = "Copied!"; }
     catch (e) { prompt("Copy this link:", url); }
   });
