@@ -21,6 +21,11 @@ SOCIAL_URL = "https://mastodon.art/@stickerhomes"
 # The only scope we ask a user for: read their public profile. The site never
 # posts, follows or messages as a logged-in user.
 MASTODON_SCOPES = "read:accounts"
+# How long browsers may keep an image (seconds). Browser caches can't be purged, so this
+# bounds how long a taken-down image can still show for someone who saw it.
+IMAGE_MAX_AGE = 3600
+# Shown at the top of /terms. Change it whenever the wording of the terms changes.
+TERMS_UPDATED = "13 December 2026"
 
 
 @dataclass(slots=True)
@@ -42,6 +47,25 @@ class Settings:
     # URL or path of the public home the front page shows off; empty = most liked.
     homepage_home: str = ""
     version: str = __version__
+    # Cloudflare cache purge for /img/ (optional). With both set, images that stop being public
+    # are purged from the edge, so the edge may keep public images longer than an hour.
+    cdn_zone_id: str = ""
+    cdn_api_token: str = ""
+    cdn_edge_ttl: int = IMAGE_MAX_AGE
+
+    @property
+    def cdn_purge(self) -> bool:
+        return bool(self.cdn_zone_id and self.cdn_api_token)
+
+    @property
+    def image_edge_ttl(self) -> int:
+        """Seconds a shared cache (Cloudflare) may keep a public image.
+
+        Without purging, a takedown only reaches the edge when its copy expires, so the
+        edge gets no longer than browsers do.
+        """
+        ttl = max(0, self.cdn_edge_ttl)
+        return ttl if self.cdn_purge else min(ttl, IMAGE_MAX_AGE)
 
     @property
     def db_path(self) -> Path:
@@ -108,6 +132,9 @@ def load_settings() -> Settings:
         contact_email=os.environ.get("HOMES_CONTACT_EMAIL", "").strip(),
         homepage_home=os.environ.get("HOMES_HOMEPAGE_HOME", "").strip(),
         version=os.environ.get("HOMES_VERSION", "").strip() or __version__,
+        cdn_zone_id=os.environ.get("HOMES_CDN_ZONE_ID", "").strip(),
+        cdn_api_token=os.environ.get("HOMES_CDN_API_TOKEN", "").strip(),
+        cdn_edge_ttl=_int("HOMES_CDN_EDGE_TTL", IMAGE_MAX_AGE),
     )
 
 

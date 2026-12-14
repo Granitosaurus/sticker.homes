@@ -335,11 +335,13 @@ def test_home_designs_sheets_export_and_public_page(client):
             "_csrf_token": token,
             "title": "Favourite stickers",
             "theme": "kraft",
-            "is_public": "on",
+            "visibility": "listed",
             "blurb": "hello",
             "emoji": "🐱",
         },
     )
+    with db.connect() as conn:
+        services.review_listing(conn, None, hid, True)
     logout(client)
     page = client.get("/user/alice@example.social/home/favourite-stickers")
     assert page.status_code == 200 and "Download PDF" in page.text and "Sheet 1" in page.text
@@ -365,6 +367,68 @@ def test_home_designs_sheets_export_and_public_page(client):
     hdr = {"x-csrftoken": csrf(client, edit_url)}
     client.post(f"/api/homes/{hid}/stickers", json={"remove": [s["id"]]}, headers=hdr)
     assert client.get(f"/api/sheets/{sheet_id}").json()["items"] == []
+
+
+def test_reorder_home_stickers(client):
+    alice, bob = make_user(), make_user("bob@example.social")
+    login_as(client, alice)
+    colours = {"cat": (220, 60, 60, 255), "dog": (0, 0, 200, 255), "owl": (0, 200, 0, 255)}
+    st = {
+        n: upload(client, (f"{n}.png", png_bytes(color=c)))["added"][0] for n, c in colours.items()
+    }
+    edit_url = make_home(client)
+    with db.connect() as conn:
+        hid = services.get_home_by_path(conn, "alice@example.social", "favourite-stickers")["id"]
+    hdr = {"x-csrftoken": csrf(client, edit_url)}
+    ids = [st[n]["id"] for n in ("cat", "dog", "owl")]
+    client.post(f"/api/homes/{hid}/stickers", json={"add": ids}, headers=hdr)
+
+    def names(r):
+        return [x["name"] for x in r.json()["stickers"]]
+
+    # a full new order is saved and returned
+    order = [st["owl"]["id"], st["cat"]["id"], st["dog"]["id"]]
+    r = client.post(f"/api/homes/{hid}/stickers", json={"order": order}, headers=hdr)
+    assert r.status_code == 201 and names(r) == ["owl", "cat", "dog"]
+    assert names(client.get(f"/api/homes/{hid}")) == ["owl", "cat", "dog"]
+    with db.read() as conn:
+        rows = conn.execute(
+            "SELECT sticker_id, pos FROM home_stickers WHERE home_id = ? ORDER BY pos", (hid,)
+        ).fetchall()
+    assert [(r["sticker_id"], r["pos"]) for r in rows] == list(zip(order, range(3), strict=True))
+    # junk, duplicates and stickers not in the home are ignored; unlisted ones keep their
+    # relative order after the listed ones; new designs go at the end
+    junk = [st["dog"]["id"], "x", None, [1], True, 999999, st["dog"]["id"]]
+    r = client.post(f"/api/homes/{hid}/stickers", json={"order": junk}, headers=hdr)
+    assert names(r) == ["dog", "owl", "cat"]
+    bird = upload(client, ("bird.png", png_bytes(color=(200, 200, 0, 255))))["added"][0]
+    r = client.post(f"/api/homes/{hid}/stickers", json={"add": [bird["id"]]}, headers=hdr)
+    assert names(r) == ["dog", "owl", "cat", "bird"]
+    assert client.post(f"/api/homes/{hid}/stickers", json={"order": "1,2"}, headers=hdr).json()[
+        "error"
+    ]
+    # a new sheet and the public page follow the home's order
+    sheet = client.post(f"/api/homes/{hid}/sheets", json={}, headers=hdr).json()
+    items = client.get(f"/api/sheets/{sheet['id']}").json()["items"]
+    assert [i["sticker"] for i in items] == [
+        st["dog"]["id"],
+        st["owl"]["id"],
+        st["cat"]["id"],
+        bird["id"],
+    ]
+    with db.connect() as conn:
+        conn.execute("UPDATE homes SET is_public = 1 WHERE id = ?", (hid,))
+    page = client.get("/user/alice@example.social/home/favourite-stickers").text
+    shas = re.findall(r'src="/img/([0-9a-f]+)\.webp" alt="(\w+)"', page)
+    assert [n for _, n in shas] == ["dog", "owl", "cat", "bird"]
+
+    # someone else can't reorder alice's home
+    login_as(client, bob)
+    bh = {"x-csrftoken": csrf(client, "/homes")}
+    r = client.post(f"/api/homes/{hid}/stickers", json={"order": order}, headers=bh)
+    assert r.status_code == 400
+    login_as(client, alice)
+    assert names(client.get(f"/api/homes/{hid}")) == ["dog", "owl", "cat", "bird"]
 
 
 def test_rate_limit_skips_admins_only(client, monkeypatch):
@@ -554,9 +618,12 @@ def test_open_houses_and_likes(client):
             "_csrf_token": csrf(client, edit),
             "title": "Cats",
             "theme": "kraft",
-            "is_public": "on",
+            "is_public": "on",  # an older form: public means link only now
         },
     )
+    assert "Cats" not in client.get("/houses").text
+    with db.connect() as conn:
+        conn.execute("UPDATE homes SET listing = 'listed' WHERE id = ?", (home["id"],))
     page = client.get("/houses")
     assert "Cats" in page.text and "Open houses" in page.text
     assert client.post(f"/api/homes/{home['id']}/like", headers=hdr).json()["error"]  # own home
@@ -687,7 +754,10 @@ def test_homepage_home(client, monkeypatch):
         ):
             home = services.create_home(conn, alice, title)
             services.add_home_stickers(conn, alice, home["id"], [sticker["id"]])
-            conn.execute("UPDATE homes SET is_public = ? WHERE id = ?", (public, home["id"]))
+            conn.execute(
+                "UPDATE homes SET is_public = ?, listing = 'listed' WHERE id = ?",
+                (public, home["id"]),
+            )
             ids.append(home["id"])
         services.set_home_like(conn, fan, ids[0], True)
 
@@ -711,6 +781,21 @@ def test_footer_links_source_and_verifies_mastodon(client):
     page = client.get("/").text
     assert 'rel="me" href="https://mastodon.art/@stickerhomes"' in page
     assert 'href="https://github.com/Granitosaurus/sticker.homes"' in page
+
+
+def test_terms_page_is_linked_from_footer_login_and_upload(client, monkeypatch):
+    r = client.get("/terms")
+    assert r.status_code == 200
+    assert "Terms of service" in r.text and 'href="/claims"' in r.text
+    assert "mailto:" not in r.text
+    monkeypatch.setattr(settings, "contact_email", "abuse@example.org")
+    assert 'href="mailto:abuse@example.org"' in client.get("/terms").text
+    # Footer (every page), the login page and the upload form point at it.
+    assert 'href="/terms"' in client.get("/").text
+    assert "By logging in you agree" in client.get("/auth/login").text
+    login_as(client, make_user())
+    assert "By uploading you agree" in client.get("/library?tab=mine").text
+    assert "/terms</loc>" in client.get("/sitemap.xml").text
 
 
 def _built_sheet(client, owner, sticker_id):
@@ -1047,3 +1132,44 @@ def test_back_print_option_only_changes_the_spec_when_on(client):
         spec = services.export_spec(conn, services.get_sheet(conn, sheet["id"]))
     assert spec["options"]["backprint"] is True and spec["qr_base"]
     assert [it["id"] for it in spec["items"]] == [s["id"]]
+
+
+def test_migration_to_autoincrement_keeps_data_and_triggers(client):
+    alice = make_user()
+    login_as(client, alice)
+    s = upload(client, ("cat.png", png_bytes()))["added"][0]
+    # turn the database back into v6: a plain-rowid stickers table, no description column
+    raw = sqlite3.connect(settings.db_path)
+    raw.execute("PRAGMA foreign_keys=OFF")
+    plain = db.STICKERS_TABLE.format(name="stickers_plain").replace(" AUTOINCREMENT", "")
+    plain = "\n".join(line for line in plain.splitlines() if "description" not in line)
+    raw.execute(plain.replace(" IF NOT EXISTS", ""))
+    cols = "id, owner_id, image_sha, name, tags, source_url, credit, license, status, created_at"
+    raw.execute(f"INSERT INTO stickers_plain ({cols}) SELECT {cols} FROM stickers")
+    for (name,) in raw.execute(  # the same triggers the migration has to cope with
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name != 'stickers'"
+        " AND sql LIKE '%stickers%'"
+    ).fetchall():
+        raw.execute(f'DROP TRIGGER "{name}"')
+    raw.execute("DROP TABLE stickers")
+    raw.execute("ALTER TABLE stickers_plain RENAME TO stickers")
+    raw.executescript(db.SCHEMA_POST)  # back on the new table, as a real v6 database has them
+    raw.execute("PRAGMA user_version = 6")
+    raw.commit()
+    raw.close()
+
+    db.init_db()
+    with db.connect() as conn:
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'stickers'").fetchone()
+        assert "AUTOINCREMENT" in sql["sql"]
+        triggers = {
+            r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+        }
+        assert {"stickers_fts_ai", "cdn_sticker_delete", "cdn_home_change"} <= triggers
+        assert services.get_sticker(conn, s["id"])["description"] == ""
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) AS n FROM stickers_fts WHERE stickers_fts MATCH 'cat'"
+            ).fetchone()["n"]
+            == 1
+        )

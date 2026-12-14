@@ -17,7 +17,15 @@ Why things are the way they are. First iteration: 2026-12-06.
   using it is public, or sits in a public, non-hidden home of a non-banned
   owner. A clone of someone's home skips the stickers the cloner can't use (the
   original owner's private ones), so private uploads don't spread by cloning.
+- **Public homes are link-only unless an admin lists them** (2026-12-13). Because a
+  public home shows unreviewed private stickers (copyright risk), it stays out of
+  every directory until the owner picks "Public and listed" and an admin approves
+  it. See "Home listing" below.
 - **Open source, AGPL-3.0** (public repo; license chosen 2026-12-07).
+- **Terms of service** (`/terms`, 2026-12-13): a plain-language template, not legal advice. Agreement
+  is by use (a line on the login page and the upload form), with no checkbox: login is OAuth, so there's
+  no signup form to block on, and existing users would otherwise need a forced re-accept flow.
+  Takedowns go through the existing `/claims` form. Bump `config.TERMS_UPDATED` whenever the wording changes.
 
 ## Upload safety
 
@@ -29,8 +37,9 @@ Why things are the way they are. First iteration: 2026-12-06.
   At most two decodes run at once (`_decode_slots`).
 - 64 MP, not 40: dex's own `cat.png` is 48 MP. stork has 31 GB RAM / 8 cores.
 - Images are served only through `/img/<sha>.(png|webp)`, which checks access.
-  Public images are cached for an hour (not `immutable`: takedowns must reach
-  CDN and browser caches); private ones get `private, max-age=3600`.
+  Public images are cached for an hour in browsers (not `immutable`: takedowns must
+  reach browser caches); private ones get `private, max-age=3600`. See "Images and
+  the CDN" for the edge.
 - Quotas: per-user count, bytes (re-encoded size), uploads/hour; a site-wide
   free-disk floor refuses *new* images (dedup hits still work).
 - **URL import SSRF defence** (`storage.fetch_url`): http(s) only, ports 80/443
@@ -104,6 +113,10 @@ Why things are the way they are. First iteration: 2026-12-06.
 - Pages: `/user/<acct>/home/<slug>` (designs + each sheet's newest PDF),
   `.../edit` (pick designs, manage sheets), `.../sheet/<id>/edit` (the layout
   editor, `static/editor.js`). Pick/remove: `static/home-edit.js`.
+- Designs keep the owner's order (`home_stickers.pos`, rewritten 0..n-1 by
+  `services.reorder_home_stickers`; `POST /api/homes/<id>/stickers` takes `order`). The edit
+  page reorders by pointer drag (touch needs a 250 ms hold, so swipes still scroll) or arrow
+  keys. Reordering doesn't touch existing sheets; new sheets start in the home's order.
 - A sheet can only use stickers that are in its home; removing a design from a
   home removes its entries from the home's sheets. Public visitors see only
   sheets that have a PDF; the owner also sees the "edited since built" flag.
@@ -195,12 +208,61 @@ Why things are the way they are. First iteration: 2026-12-06.
 - Parts must not use `style` attributes (CSP). Use a class defined in both app.css and `generators.STYLE`.
 - To add a generator: write a build script (see `scripts/genlib.py`) that emits the same JSON shape.
 
+## Home listing (schema v6)
+
+- A home is private, public link-only, or public and listed. `homes.is_public` is
+  still "anyone with the link"; `homes.listing` (`unlisted | pending | listed |
+  rejected`) is the directory part. Directories are the front page (its list and the
+  featured `HOMES_HOMEPAGE_HOME`), `/houses`, profiles (`/user/<acct>`) and
+  `sitemap.xml`; all of them filter on `services.LISTED_SQL` (public, not hidden,
+  owner not banned, listing = listed). New directory queries must use it too.
+- The owner's choice is one radio (`visibility` = private/unlisted/listed) on the
+  new-home form (default private) and in home settings. Asking for a listing sets
+  `pending`; the admin decides in the "Open house listing requests" queue on
+  `/admin` (`POST /admin/listings/<id>`), which shows the owner's own non-library
+  stickers, the part nobody has reviewed. A declined request keeps its note and stays
+  `rejected` until the owner asks again. Going private drops an approval.
+- Adding the owner's own non-library stickers to a listed home sends it back to
+  `pending` (`add_home_stickers`); public-library stickers don't. A sticker that
+  leaves the library *after* the home was approved doesn't trigger a re-review.
+- Home pages that aren't listed send `<meta name="robots" content="noindex">`, so a
+  shared link doesn't get them into search results. Likes still work by link.
+- Migration v6: every home that was public at upgrade time stayed listed, without
+  review (owner's choice, 2026-12-13); private homes start unlisted.
+
+## Images and the CDN (`cdn.py`)
+
+- The site is only reachable through the Cloudflare Tunnel, so Cloudflare already sits in
+  front of `/img/`; `.png`/`.webp` are in its default cached extensions. No separate asset
+  host or R2 bucket: images stay same-origin, so `can_view_image` keeps deciding every
+  request and the CSP needs nothing new.
+- The answer for one URL depends on who asks, so: public images `public, max-age=3600,
+  s-maxage=<edge ttl>`; private ones `private`; 404s `no-store` (a cached 404 would hide a
+  freshly shared image, and Cloudflare caches 404s for a few minutes by default).
+  `no_cookies_on_shared_cache` (app.py) drops Set-Cookie from any `public` response: the
+  session and CSRF middlewares would otherwise add one, and Cloudflare doesn't cache those.
+- ETag is `"<sha>.<ext>"` (content-addressed, never changes); `If-None-Match` gets a 304.
+- Edge TTL (`HOMES_CDN_EDGE_TTL`) is capped at the browser hour unless purging is set up
+  (`HOMES_CDN_ZONE_ID` + `HOMES_CDN_API_TOKEN`). With it, sqlite triggers
+  (`db.SCHEMA_POST`) queue into `cdn_purge` every image that may have lost visibility:
+  sticker hidden / left the library / deleted, home made private or hidden / deleted,
+  sticker removed from a home, owner banned. Triggers rather than calls in services, so
+  the CLI and FK cascades are covered too. `cdn.flush` (background loop, every 2 s)
+  re-checks each sha with `image_is_public` and purges the `.png` and `.webp` URLs of the
+  ones that aren't, 30 URLs per API call; on failure it keeps the queue and retries after
+  60 s. Without purge settings it only empties the queue.
+- The triggers are `CREATE TRIGGER IF NOT EXISTS`: changing one later needs a `DROP
+  TRIGGER` in a migration, or old databases keep the old body.
+- Downloads: the sticker popup's "Download PNG" is `/img/<sha>.png?dl=<name>`, the same
+  access check, with `Content-Disposition: attachment; filename="<slug>.png"` and a
+  `private` cache policy, so query-string variants never sit at the edge (URL purges
+  don't cover them). It's the stored original, not the print version with filters/border.
 
 ## Sticker ids, short links and back-print QR codes
 
 - A QR code on a printed sheet points at `/s/<id>` for good, so **sticker ids must never be
-  reused**. `stickers.id` is `AUTOINCREMENT` since schema v6 (plain rowids hand the top id to the
-  next insert after a delete). The v6 migration rebuilds the table (create, copy, drop, rename,
+  reused**. `stickers.id` is `AUTOINCREMENT` since schema v7 (plain rowids hand the top id to the
+  next insert after a delete). The v7 migration rebuilds the table (create, copy, drop, rename; the CDN purge triggers on other tables are dropped around it and recreated by `SCHEMA_POST`;
   indexes and FTS triggers back); ids deleted *before* it can't be protected, but nothing was printed
   then. `/s/<id>` redirects to `/library?sticker=<id>`; a private or removed sticker lands on the
   library with a note.

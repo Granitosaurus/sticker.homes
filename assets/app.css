@@ -331,6 +331,17 @@ dialog.modal .modal-box { max-height: calc(100dvh - 2rem); }
 }
 .member:hover button, .member button:focus { display: grid; }
 .member.unusable { opacity: 0.4; }
+/* Reordering (home-edit.js): drag with a mouse, press-and-hold then drag on touch, or arrow keys.
+   No long-press callout/selection on the tiles, or iOS/Android grab the touch first. */
+.sortable .member { cursor: grab; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.sortable .member img { pointer-events: none; }
+.member:focus-visible { outline: 3px solid var(--color-primary); outline-offset: 2px; }
+.member.dragging {
+  cursor: grabbing; z-index: 2; transform: scale(1.18);
+  outline: 3px solid var(--color-primary); outline-offset: 1px;
+  box-shadow: 0 6px 14px color-mix(in oklch, var(--color-base-content) 30%, transparent);
+}
+.sorting, .sorting .member { cursor: grabbing; }
 .sheet-card { display: flex; gap: 0.75rem; padding: 0.5rem; border: 2px solid color-mix(in oklch, var(--color-base-content) 18%, transparent); border-radius: 1rem; }
 .sheet-thumb { flex: none; width: 4.5rem; height: 6rem; display: grid; place-items: center; border-radius: 0.5rem; overflow: hidden; background: white; border: 1px solid color-mix(in oklch, var(--color-base-content) 25%, transparent); }
 .sheet-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }

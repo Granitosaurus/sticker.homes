@@ -42,6 +42,7 @@ def request(
     deadline: float,
     headers: dict[str, str] | None = None,
     data: dict[str, str] | None = None,
+    json: object = None,
     extensions: dict | None = None,
 ) -> Reply:
     """One request, no redirects. The body is only read from a 200/201 response."""
@@ -56,6 +57,7 @@ def request(
                     url,
                     headers={**(headers or {}), "Accept-Encoding": "identity"},
                     data=data,
+                    json=json,
                     extensions=extensions,
                 )
                 resp = await client.send(req, stream=True)

@@ -33,6 +33,7 @@ def sitemap() -> Response:
     urls = [
         f"<url><loc>{escape(settings.url('/'))}</loc></url>",
         f"<url><loc>{escape(settings.url('/library'))}</loc></url>",
+        f"<url><loc>{escape(settings.url('/terms'))}</loc></url>",
     ]
     for h in homes:
         urls.append(

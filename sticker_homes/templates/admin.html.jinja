@@ -3,7 +3,7 @@
 {% block content %}
 <h1 class="font-display text-4xl mb-4">Admin</h1>
 <div class="stats stats-vertical sm:stats-horizontal panel w-full mb-8">
-  {% for k, label in [('users','Users'),('stickers','Stickers'),('public','Public'),('pending','Pending'),('homes','Homes'),('open_claims','Open claims'),('images_mb','Images MB'),('queued_exports','Building')] %}
+  {% for k, label in [('users','Users'),('stickers','Stickers'),('public','Public'),('pending','Pending'),('homes','Homes'),('pending_listings','Listings to review'),('open_claims','Open claims'),('images_mb','Images MB'),('queued_exports','Building')] %}
   <div class="stat py-3"><div class="stat-title">{{ label }}</div><div class="stat-value text-2xl">{{ stats[k] }}</div></div>
   {% endfor %}
 </div>
@@ -45,6 +45,42 @@
     {% endfor %}
   </div>
   {% else %}<p class="text-base-content/70">Nothing waiting. ✨</p>{% endif %}
+</section>
+
+<section id="listings" class="mb-10">
+  <h2 class="font-display text-2xl mb-1">Open house listing requests</h2>
+  <p class="text-sm text-base-content/70 mb-3">Public homes asking to be shown in Open houses, on profiles, on the front page and in the sitemap. Their link already works. Check the owner's own stickers below: they never went through library review.</p>
+  {% if listings %}
+  <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+    {% for h in listings %}
+    {% set u = unreviewed.get(h.id, {'items': [], 'count': 0}) %}
+    <div class="panel p-4 space-y-2">
+      <a class="font-semibold link block truncate" href="{{ home_url(h) }}" target="_blank" rel="noopener">{% if h.emoji %}{{ h.emoji }} {% endif %}{{ h.title }}</a>
+      <div class="text-xs text-base-content/70">by @{{ h.owner_acct }} · {{ h.sticker_count }} sticker{{ 's' if h.sticker_count != 1 }} · asked {{ h.listing_requested_at | human }}</div>
+      {% if u.count %}
+      <div class="text-xs font-semibold text-warning">{{ u.count }} not in the public library{% if u.count > u['items'] | length %} (first {{ u['items'] | length }} shown){% endif %}</div>
+      <div class="grid grid-cols-4 gap-2">
+        {% for it in u['items'] %}
+        <a href="/img/{{ it.image_sha }}.png" target="_blank" rel="noopener" class="checker rounded-lg block relative h-16" title="{{ it.name }} ({{ it.status }})">
+          <img class="die-cut absolute inset-1 w-[calc(100%-0.5rem)] h-[calc(100%-0.5rem)] object-contain" src="/img/{{ it.image_sha }}.webp" alt="{{ it.name }}" loading="lazy" /></a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="text-xs text-success">Every sticker is from the public library.</div>
+      <div class="flex gap-1">{% for c in covers.get(h.id, []) %}<img class="die-cut h-10 w-10 object-contain" src="/img/{{ c.image_sha }}.webp" alt="{{ c.name }}" loading="lazy" />{% endfor %}</div>
+      {% endif %}
+      <form method="post" action="/admin/listings/{{ h.id }}" class="space-y-2">
+        {{ csrf_input | safe }}
+        <input name="note" maxlength="300" class="input input-sm w-full" placeholder="Note to the owner (shown if declined)" />
+        <div class="flex gap-2">
+          <button name="decision" value="approve" class="btn btn-sm btn-success flex-1">List it</button>
+          <button name="decision" value="reject" class="btn btn-sm btn-error btn-outline flex-1">Decline</button>
+        </div>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="text-base-content/70">No homes waiting. ✨</p>{% endif %}
 </section>
 
 <section id="claims">

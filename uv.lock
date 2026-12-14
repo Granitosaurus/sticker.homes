@@ -1241,7 +1241,7 @@ wheels = [
 
 [[package]]
 name = "sticker-homes"
-version = "0.4.6"
+version = "0.5.1"
 source = { editable = "." }
 dependencies = [
     { name = "cyclopts" },

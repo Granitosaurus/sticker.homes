@@ -122,6 +122,16 @@ CREATE TABLE IF NOT EXISTS homes (
     is_public   INTEGER NOT NULL DEFAULT 0,
     hidden      INTEGER NOT NULL DEFAULT 0,      -- admin takedown
     options     TEXT NOT NULL DEFAULT '{}',      -- unused since v3 (options live on sheets)
+    -- Directory listing of a public home (open houses, profiles, front page, sitemap):
+    --   unlisted  only reachable by its link (the default)
+    --   pending   the owner asked to be listed; waiting for an admin
+    --   listed    an admin approved it
+    --   rejected  the admin said no (listing_note says why); still unlisted
+    listing              TEXT NOT NULL DEFAULT 'unlisted',
+    listing_note         TEXT NOT NULL DEFAULT '',
+    listing_requested_at TEXT,
+    listing_reviewed_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    listing_reviewed_at  TEXT,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL,
     UNIQUE (owner_id, slug)
@@ -252,9 +262,34 @@ def _dict_factory(cursor: sqlite3.Cursor, row: tuple) -> dict:
 SCHEMA_POST = """
 CREATE INDEX IF NOT EXISTS exports_sheet ON exports (sheet_id);
 CREATE INDEX IF NOT EXISTS exports_status ON exports (status);
+CREATE INDEX IF NOT EXISTS homes_listing ON homes (listing);
+
+-- Images that may just have stopped being public, for cdn.flush to purge from the
+-- Cloudflare edge. Triggers, not calls in services, so the CLI, cascades and any future
+-- code path are covered too. cdn.flush re-checks each one and drops the rest.
+CREATE TABLE IF NOT EXISTS cdn_purge (
+    id  INTEGER PRIMARY KEY,
+    sha TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS cdn_sticker_change AFTER UPDATE OF status, hidden ON stickers
+WHEN (OLD.hidden = 0 AND NEW.hidden = 1) OR (OLD.status = 'public' AND NEW.status != 'public')
+BEGIN INSERT INTO cdn_purge (sha) VALUES (OLD.image_sha); END;
+CREATE TRIGGER IF NOT EXISTS cdn_sticker_delete AFTER DELETE ON stickers
+BEGIN INSERT INTO cdn_purge (sha) VALUES (OLD.image_sha); END;
+CREATE TRIGGER IF NOT EXISTS cdn_home_change AFTER UPDATE OF is_public, hidden ON homes
+WHEN OLD.is_public = 1 AND OLD.hidden = 0 AND (NEW.is_public = 0 OR NEW.hidden = 1)
+BEGIN
+    INSERT INTO cdn_purge (sha) SELECT s.image_sha FROM home_stickers hs
+    JOIN stickers s ON s.id = hs.sticker_id WHERE hs.home_id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS cdn_home_sticker_delete AFTER DELETE ON home_stickers
+BEGIN INSERT INTO cdn_purge (sha) SELECT image_sha FROM stickers WHERE id = OLD.sticker_id; END;
+CREATE TRIGGER IF NOT EXISTS cdn_user_banned AFTER UPDATE OF banned ON users
+WHEN OLD.banned = 0 AND NEW.banned = 1
+BEGIN INSERT INTO cdn_purge (sha) SELECT image_sha FROM stickers WHERE owner_id = NEW.id; END;
 """
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def _migrate(conn: sqlite3.Connection, version: int) -> None:
@@ -276,15 +311,36 @@ def _migrate(conn: sqlite3.Connection, version: int) -> None:
         if "shas" not in cols:
             conn.execute("ALTER TABLE exports ADD COLUMN shas TEXT")
     if version < 6:
+        _home_listing(conn)
+    if version < 7:
         _stickers_autoincrement(conn)
 
 
+def _home_listing(conn: sqlite3.Connection) -> None:
+    """v6: public homes are only in directories once an admin approves their listing.
+
+    Homes that are public at upgrade time were already listed, so they stay listed
+    (owner's decision, 2026-12-13). Private homes start unlisted.
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(homes)")}
+    for name, ddl in (
+        ("listing", "TEXT NOT NULL DEFAULT 'unlisted'"),
+        ("listing_note", "TEXT NOT NULL DEFAULT ''"),
+        ("listing_requested_at", "TEXT"),
+        ("listing_reviewed_by", "INTEGER REFERENCES users(id) ON DELETE SET NULL"),
+        ("listing_reviewed_at", "TEXT"),
+    ):
+        if name not in cols:
+            conn.execute(f"ALTER TABLE homes ADD COLUMN {name} {ddl}")
+    conn.execute("UPDATE homes SET listing = 'listed' WHERE is_public = 1")
+
+
 def _stickers_autoincrement(conn: sqlite3.Connection) -> None:
-    """v6: stickers gets AUTOINCREMENT and a `description` column.
+    """v7: stickers gets AUTOINCREMENT and a `description` column.
 
     SQLite can't add AUTOINCREMENT in place, so rebuild the table the documented
     way (create, copy, drop, rename) with foreign keys off, then recreate its
-    indexes and FTS triggers, which went with the old table. The FTS index is
+    indexes and triggers, which went with the old table. The FTS index is
     keyed by rowid, which the copy keeps. A fresh database already has both.
     """
     sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'stickers'").fetchone()
@@ -295,6 +351,13 @@ def _stickers_autoincrement(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA foreign_keys=OFF")
     cols = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(stickers)"))
     conn.execute("BEGIN")  # all or nothing: a half-done rebuild would lose the stickers table
+    # Triggers on other tables whose bodies name `stickers` (the CDN purge ones) make the
+    # drop/rename fail. SCHEMA_POST, which init_db runs right after, creates them again.
+    for (name,) in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name != 'stickers'"
+        " AND sql LIKE '%stickers%'"
+    ).fetchall():
+        conn.execute(f'DROP TRIGGER "{name}"')
     conn.execute(STICKERS_TABLE.format(name="stickers_new").replace(" IF NOT EXISTS", ""))
     conn.execute(f"INSERT INTO stickers_new ({cols}) SELECT {cols} FROM stickers")
     conn.execute("DROP TABLE stickers")

@@ -20,7 +20,7 @@ from litestar.static_files import create_static_files_router
 from litestar.template.config import TemplateConfig
 from litestar.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import db, services
+from . import cdn, db, services
 from . import render as render_mod
 from .config import settings
 from .routes import admin, api, auth, meta, pages
@@ -33,11 +33,12 @@ PRUNE_EVERY_SECONDS = 3600
 
 
 async def background_loop() -> None:
-    """Build queued PDF exports one at a time; prune old builds hourly."""
+    """Build queued PDF exports one at a time; purge CDN copies; prune old builds hourly."""
     last_prune = 0.0
     loop = asyncio.get_running_loop()
     while True:
         try:
+            await anyio.to_thread.run_sync(cdn.flush)
             while await render_mod.run_next_export() is not None:
                 pass
             if loop.time() - last_prune > PRUNE_EVERY_SECONDS:
@@ -57,6 +58,12 @@ async def background_loop() -> None:
 @asynccontextmanager
 async def lifespan(app: Litestar) -> AsyncIterator[None]:
     db.init_db()
+    if settings.cdn_edge_ttl > settings.image_edge_ttl:
+        log.warning(
+            "HOMES_CDN_EDGE_TTL=%d needs HOMES_CDN_ZONE_ID and HOMES_CDN_API_TOKEN; using %ds",
+            settings.cdn_edge_ttl,
+            settings.image_edge_ttl,
+        )
     with db.connect() as conn:
         if n := services.recover_exports(conn):
             log.info("re-queued %d interrupted exports", n)
@@ -97,6 +104,7 @@ def _configure_jinja(engine: JinjaTemplateEngine) -> None:
     env.filters.update(human=human, mb=mb)
     env.globals.update(
         home_url=services.home_url,
+        home_visibility=services.home_visibility,
         sticker_detail=services.sticker_detail,
         claim_kinds=services.CLAIM_KINDS,
     )
@@ -170,6 +178,32 @@ def security_headers_middleware(app: ASGIApp) -> ASGIApp:
     return middleware
 
 
+def no_cookies_on_shared_cache(app: ASGIApp) -> ASGIApp:
+    """Drop Set-Cookie from responses that shared caches may keep (public images).
+
+    The session and CSRF middlewares can add a cookie to any response. Cloudflare won't
+    cache a response that sets one, and no cache should ever hand one person's cookie to
+    the next. A public image needs no cookie: the next page view sets it.
+    """
+
+    async def middleware(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+
+        async def send_without_cookies(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = message.get("headers", [])
+                cache = b",".join(v for k, v in headers if k.lower() == b"cache-control")
+                if b"public" in cache.lower():
+                    message["headers"] = [(k, v) for k, v in headers if k.lower() != b"set-cookie"]
+            await send(message)
+
+        await app(scope, receive, send_without_cookies)
+
+    return middleware
+
+
 def create_app() -> Litestar:
     return Litestar(
         route_handlers=[
@@ -189,7 +223,11 @@ def create_app() -> Litestar:
             engine=JinjaTemplateEngine,
             engine_callback=_configure_jinja,
         ),
-        middleware=[security_headers_middleware, session_config.middleware],
+        middleware=[
+            security_headers_middleware,
+            no_cookies_on_shared_cache,
+            session_config.middleware,
+        ],
         csrf_config=CSRFConfig(
             secret=settings.secret_key, cookie_secure=settings.base_url.startswith("https://")
         ),

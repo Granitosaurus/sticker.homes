@@ -233,7 +233,7 @@ def home_hide(home_id: int, unhide: bool = False) -> None:
 
 @homes_app.command(name="list")
 def home_list(public: bool = False, limit: int = 50) -> None:
-    """List homes. Flags: P=public H=hidden."""
+    """List homes. Flags: P=public H=hidden, then L=listed R=listing in review X=declined."""
     with _conn() as conn:
         rows = conn.execute(
             services.HOME_SELECT
@@ -243,6 +243,7 @@ def home_list(public: bool = False, limit: int = 50) -> None:
         ).fetchall()
     for h in rows:
         flags = ("P" if h["is_public"] else "-") + ("H" if h["hidden"] else "-")
+        flags += {"listed": "L", "pending": "R", "rejected": "X"}.get(h["listing"], "-")
         counts = f"stickers={h['sticker_count']} sheets={h['sheet_count']}"
         print(f"#{h['id']:<5} {flags} {services.home_url(h):<60} {counts}")
 
