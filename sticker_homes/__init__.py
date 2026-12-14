@@ -1,3 +1,3 @@
 """sticker.homes - printable, cuttable sticker sheets from a personal + public library."""
 
-__version__ = "0.5.1"
+__version__ = "0.6.0"
