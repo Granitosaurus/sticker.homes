@@ -8,6 +8,35 @@
   {% endfor %}
 </div>
 
+{% if cutouts %}
+<section id="cutouts" class="mb-10">
+  <h2 class="font-display text-2xl mb-1">Cut-out costs</h2>
+  <p class="text-sm text-base-content/70 mb-3">Calls on the site's Gemini key, estimated from the tokens each reply reported and the prices in the settings. One {{ cutouts.image_size }} cut-out is about ${{ '%.3f' % cutouts.per_call }}. Days and months are UTC. Check Google's own billing for the real bill.</p>
+  <div class="stats stats-vertical sm:stats-horizontal panel w-full mb-3">
+    {% for t in cutouts.totals %}
+    <div class="stat py-3">
+      <div class="stat-title">{{ t.label }}</div>
+      <div class="stat-value text-2xl">${{ '%.2f' % t.cost }}</div>
+      <div class="stat-desc">{{ t.calls }} cut-out{{ 's' if t.calls != 1 }}{% if t.guessed %} · {{ t.guessed }} priced by size{% endif %}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% if cutouts.users %}
+  <div class="overflow-x-auto panel">
+    <table class="table table-sm">
+      <thead><tr><th>This month, by user</th><th class="text-right">Cut-outs</th><th class="text-right">Cost</th></tr></thead>
+      <tbody>
+        {% for u in cutouts.users %}
+        <tr><td>@{{ u.acct }}</td><td class="text-right">{{ u.calls }}</td><td class="text-right">${{ '%.2f' % u.cost }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% if cutouts.own_key_calls %}<p class="text-xs text-base-content/60 mt-2">{{ cutouts.own_key_calls }} more this month on people's own keys (not on your bill).</p>{% endif %}
+</section>
+{% endif %}
+
 <section class="mb-10">
   <h2 class="font-display text-2xl mb-3">Library review queue</h2>
   {% if queue %}

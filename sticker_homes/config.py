@@ -61,6 +61,13 @@ class Settings:
     extract_per_day: int = 5
     extract_site_per_day: int = 50
     extract_byok: bool = True
+    # What a cut-out on the site's key costs, in USD per 1M tokens, for the admin
+    # dashboard's estimate. Defaults: Google's published Nano Banana rates, Dec 2026
+    # (input $1.50, image output $30, text and thinking output $7.50). Change them here
+    # or with HOMES_GEMINI_PRICE_* when Google's price list changes.
+    gemini_price_input: float = 1.50
+    gemini_price_image: float = 30.00
+    gemini_price_text: float = 7.50
 
     @property
     def extract_enabled(self) -> bool:
@@ -117,6 +124,10 @@ def _int(name: str, default: int) -> int:
     return int(os.environ.get(name, "") or default)
 
 
+def _float(name: str, default: float) -> float:
+    return float(os.environ.get(name, "") or default)
+
+
 def _check_secret(base_url: str, secret: str) -> str:
     """A public (https) site must not run on the placeholder or a short secret key."""
     if base_url.startswith("https://") and (secret == "change-me" or len(secret) < 32):
@@ -140,7 +151,7 @@ def load_settings() -> Settings:
         user_max_stickers=_int("HOMES_USER_MAX_STICKERS", 600),
         uploads_per_hour=_int("HOMES_UPLOADS_PER_HOUR", 120),
         export_quota_mb=_int("HOMES_EXPORT_QUOTA_MB", 500),
-        min_free_gb=float(os.environ.get("HOMES_MIN_FREE_GB", "") or 2),
+        min_free_gb=_float("HOMES_MIN_FREE_GB", 2),
         render_workers=_int("HOMES_RENDER_WORKERS", 4),
         contact_email=os.environ.get("HOMES_CONTACT_EMAIL", "").strip(),
         homepage_home=os.environ.get("HOMES_HOMEPAGE_HOME", "").strip(),
@@ -154,6 +165,9 @@ def load_settings() -> Settings:
         extract_per_day=_int("HOMES_EXTRACT_PER_DAY", 5),
         extract_site_per_day=_int("HOMES_EXTRACT_SITE_PER_DAY", 50),
         extract_byok=_truthy(os.environ.get("HOMES_EXTRACT_BYOK", "1")),
+        gemini_price_input=_float("HOMES_GEMINI_PRICE_INPUT", 1.50),
+        gemini_price_image=_float("HOMES_GEMINI_PRICE_IMAGE", 30.00),
+        gemini_price_text=_float("HOMES_GEMINI_PRICE_TEXT", 7.50),
     )
 
 

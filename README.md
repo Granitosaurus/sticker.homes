@@ -59,6 +59,9 @@ development client, which redirects to `127.0.0.1`.
 | `HOMES_EXTRACT_PER_DAY` | `5` | Cut-outs per user per rolling 24 h on the site's key (admins: no limit). `0`: own keys only |
 | `HOMES_EXTRACT_SITE_PER_DAY` | `50` | Cut-outs for the whole site per rolling 24 h on the site's key |
 | `HOMES_EXTRACT_BYOK` | `1` | Let people use their own Gemini key (kept in their browser). With this off and no site key, Cut out is hidden |
+| `HOMES_GEMINI_PRICE_INPUT` | `1.50` | USD per 1M input tokens, for the admin dashboard's cut-out cost estimate |
+| `HOMES_GEMINI_PRICE_IMAGE` | `30.00` | USD per 1M image output tokens (about $0.034 per 1K image, $0.05 per 2K) |
+| `HOMES_GEMINI_PRICE_TEXT` | `7.50` | USD per 1M text and thinking output tokens |
 
 ## Admin CLI
 

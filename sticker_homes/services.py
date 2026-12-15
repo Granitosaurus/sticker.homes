@@ -13,7 +13,7 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import bluesky, db, generators, mastodon, pipeline, storage
+from . import bluesky, db, extract, generators, mastodon, pipeline, storage
 from .config import settings
 
 # ----------------------------------------------------------------------- users
@@ -188,12 +188,87 @@ def start_extraction(conn: sqlite3.Connection, user: dict, own_key: bool) -> int
     return cur.lastrowid
 
 
-def finish_extraction(conn: sqlite3.Connection, extraction_id: int, status: str) -> None:
-    """`done` or `empty` (the model answered: it counts), `refund` (no answer: it doesn't)."""
+def finish_extraction(
+    conn: sqlite3.Connection,
+    extraction_id: int,
+    status: str,
+    usage: extract.Usage | None = None,
+) -> None:
+    """`done` or `empty` (the model answered: it counts, and is priced), `refund` (no
+    answer: it doesn't count and cost nothing)."""
     if status == "refund":
         conn.execute("DELETE FROM extractions WHERE id = ?", (extraction_id,))
-    else:
-        conn.execute("UPDATE extractions SET status = ? WHERE id = ?", (status, extraction_id))
+        return
+    size = extract.requested_size() or "1K"
+    cost, guessed = extract.estimate_cost(usage, size)
+    conn.execute(
+        "UPDATE extractions SET status = ?, model = ?, image_size = ?, input_tokens = ?,"
+        " output_tokens = ?, thought_tokens = ?, cost_usd = ?, cost_estimated = ?"
+        " WHERE id = ?",
+        (
+            status,
+            settings.gemini_model,
+            size,
+            usage.input if usage else None,
+            usage.output if usage else None,
+            usage.thought if usage else None,
+            cost,
+            int(guessed),
+            extraction_id,
+        ),
+    )
+
+
+def extract_costs(conn: sqlite3.Connection, top: int = 10) -> dict:
+    """Cut-out spending on the site's key, for the admin dashboard (UTC days and months).
+
+    Calls made with a user's own key cost the site nothing: they're only counted.
+    """
+    now = db.now()
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    month = day.replace(day=1)
+    periods = [
+        ("today", "Today", db.iso(day)),
+        ("week", "Last 7 days", db.iso(now - timedelta(days=7))),
+        ("month", "This month", db.iso(month)),
+        ("all", "All time", ""),
+    ]
+    totals = []
+    for key, label, since in periods:
+        row = conn.execute(
+            "SELECT COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost,"
+            " COALESCE(SUM(cost_estimated), 0) AS guessed"
+            " FROM extractions WHERE own_key = 0 AND status != 'running' AND created_at >= ?",
+            (since,),
+        ).fetchone()
+        totals.append(
+            {
+                "key": key,
+                "label": label,
+                "calls": row["calls"],
+                "cost": row["cost"],
+                "guessed": row["guessed"],
+            }
+        )
+    users = conn.execute(
+        "SELECT COALESCE(u.acct, '(deleted)') AS acct, COUNT(*) AS calls,"
+        " COALESCE(SUM(e.cost_usd), 0) AS cost FROM extractions e"
+        " LEFT JOIN users u ON u.id = e.user_id"
+        " WHERE e.own_key = 0 AND e.status != 'running' AND e.created_at >= ?"
+        " GROUP BY e.user_id ORDER BY cost DESC, calls DESC LIMIT ?",
+        (db.iso(month), top),
+    ).fetchall()
+    own = conn.execute(
+        "SELECT COUNT(*) AS n FROM extractions WHERE own_key = 1 AND created_at >= ?",
+        (db.iso(month),),
+    ).fetchone()["n"]
+    return {
+        "totals": totals,
+        "users": [dict(r) for r in users],
+        "own_key_calls": own,
+        "per_call": extract.estimate_cost(None, extract.requested_size() or "1K")[0],
+        "image_size": extract.requested_size() or "1K",
+    }
 
 
 # --------------------------------------------------------------------- stickers

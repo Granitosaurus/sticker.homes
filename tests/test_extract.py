@@ -34,7 +34,7 @@ def photo_jpeg() -> bytes:
     return buf.getvalue()
 
 
-def interactions_reply(png: bytes | None, text: str = "") -> dict:
+def interactions_reply(png: bytes | None, text: str = "", usage: dict | None = None) -> dict:
     content = []
     if text:
         content.append({"type": "text", "text": text})
@@ -49,6 +49,7 @@ def interactions_reply(png: bytes | None, text: str = "") -> dict:
             {"type": "thought", "content": [{"type": "text", "text": "thinking"}]},
             {"type": "model_output", "content": content},
         ],
+        **({"usage": usage} if usage else {}),
     }
 
 
@@ -298,3 +299,80 @@ def test_reply_never_returns_the_echoed_input():
     with pytest.raises(extract.ExtractError) as exc:
         extract.image_from_reply(reply)
     assert exc.value.billed
+
+
+# ------------------------------------------------------------------------- costs
+
+USAGE = {"total_input_tokens": 1300, "total_output_tokens": 1680, "total_thought_tokens": 200}
+
+
+def rows() -> list[dict]:
+    with db.read() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM extractions ORDER BY id")]
+
+
+def test_usage_is_priced_and_kept(client, model):
+    model.reply = interactions_reply(cutout_png(), usage=USAGE)
+    login_as(client, make_user())
+    assert cut(client).status_code == 200
+    [row] = rows()
+    assert (row["input_tokens"], row["output_tokens"], row["thought_tokens"]) == (1300, 1680, 200)
+    assert row["image_size"] == "2K" and row["model"] == "gemini-nano-banana-3"
+    # 1300 x $1.50 + 1680 x $30 + 200 x $7.50, per 1M tokens
+    assert row["cost_usd"] == pytest.approx(0.05385)
+    assert row["cost_estimated"] == 0
+
+
+def test_without_usage_the_cost_comes_from_the_size(client, model, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_image_size", "4K")
+    login_as(client, make_user())
+    assert cut(client).status_code == 200
+    [row] = rows()
+    assert row["input_tokens"] is None and row["cost_estimated"] == 1
+    assert row["cost_usd"] == pytest.approx((1320 * 1.50 + 3780 * 30.0) / 1e6)
+
+
+def test_prices_come_from_settings(client, model, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_price_image", 60.0)
+    model.reply = interactions_reply(cutout_png(), usage={"total_output_tokens": 1000})
+    login_as(client, make_user())
+    cut(client)
+    assert rows()[0]["cost_usd"] == pytest.approx(0.06)
+
+
+def test_answer_without_image_is_still_priced(client, model):
+    model.reply = interactions_reply(None, "No.", usage=USAGE)
+    login_as(client, make_user())
+    assert cut(client).status_code == 502
+    [row] = rows()
+    assert row["status"] == "empty" and row["output_tokens"] == 1680 and row["cost_usd"] > 0
+
+
+def test_generate_content_usage_shape():
+    reply = {"usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 20}}
+    assert extract.usage_from_reply(reply) == extract.Usage(10, 20, 0)
+    assert extract.usage_from_reply({"usage": {"total_output_tokens": "x"}}) is None
+
+
+def test_admin_dashboard_shows_costs(client, model):
+    model.reply = interactions_reply(cutout_png(), usage=USAGE)
+    alice = make_user()
+    login_as(client, alice)
+    assert cut(client).status_code == 200
+    r = cut(client, key="my-own-key-abc")  # on her own key: not on the site's bill
+    assert r.status_code == 200, r.text
+    login_as(client, make_user("root@example.social", admin=True))
+    page = client.get("/admin").text
+    assert "Cut-out costs" in page
+    assert "$0.05" in page and "1 cut-out" in page
+    assert f"@{alice['acct']}" in page
+    assert "1 more this month on people's own keys" in page
+    with db.read() as conn:
+        costs = services.extract_costs(conn)
+    assert [t["calls"] for t in costs["totals"]] == [1, 1, 1, 1]
+
+
+def test_admin_dashboard_hides_costs_without_site_key(client, model, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    login_as(client, make_user(admin=True))
+    assert "Cut-out costs" not in client.get("/admin").text

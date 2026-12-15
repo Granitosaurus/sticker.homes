@@ -492,8 +492,9 @@ def extract_cutout(
     except services.InputError as exc:
         return err(str(exc), 429)
     outcome = "refund"
+    usage = None
     try:
-        png = extract.call_model(
+        png, usage = extract.call_model(
             photo, mime, what, own_key or settings.gemini_api_key, bool(own_key)
         )
         outcome = "empty"
@@ -501,12 +502,13 @@ def extract_cutout(
         outcome = "done"
     except extract.ExtractError as exc:
         outcome = "empty" if exc.billed else "refund"
+        usage = exc.usage
         return err(str(exc), 429 if isinstance(exc, extract.Busy) else 502)
     except storage.UploadError as exc:
         return err(f"The model's image couldn't be used ({exc}). Try again.", 502)
     finally:
         with db.connect() as conn:
-            services.finish_extraction(conn, extraction_id, outcome)
+            services.finish_extraction(conn, extraction_id, outcome, usage)
             left = services.extract_allowance(conn, user)["left"]
     return Response(
         img.png,

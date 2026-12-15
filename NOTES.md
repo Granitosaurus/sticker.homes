@@ -352,5 +352,14 @@ Why things are the way they are. First iteration: 2026-12-06.
 - Saved cut-outs default to "All rights reserved": the photo is often someone else's (a
   film still), and that licence can't be submitted to the public library. The user can
   pick another when they own the photo.
+- Costs: every answered call keeps the model, image size and the token usage the reply
+  reported (`usage.total_input_tokens` / `total_output_tokens` / `total_thought_tokens`, or
+  generateContent's `usageMetadata`) and a USD estimate at `HOMES_GEMINI_PRICE_*`. Output
+  tokens are priced as image output, thinking as text. A reply without usage is priced
+  from the size (`extract.IMAGE_TOKENS`: 1120 / 1680 / 3780 tokens for 1K / 2K / 4K) and
+  flagged. The admin dashboard (`services.extract_costs`) shows site-key spending today,
+  over 7 days, this month and all time (UTC), the month's top users, and how many calls
+  ran on people's own keys (not on the site's bill). Prices are Google's Dec 2026 rates for
+  Nano Banana (1K $0.034, 2K about $0.05); Google's billing stays the real bill.
 - Not done: picking a region by tapping or drawing on the photo (the model supports it),
   layer decomposition (several cut-outs at once), and a per-user setting for an own key.

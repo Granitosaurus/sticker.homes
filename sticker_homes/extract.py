@@ -15,6 +15,10 @@ model `gemini-nano-banana-3` by default, with an image response format of
 `background: transparent`, `mime_type: image/png`. Parsing the answer is lenient: it
 takes the last base64 image anywhere in the reply, so the generateContent shape
 (`inline_data`) works too.
+
+Cost: each reply's token usage (`usage`, or `usageMetadata` in the generateContent
+shape) is kept with the call, priced at `settings.gemini_price_*`, for the admin
+dashboard. A reply without usage is priced from the image size asked for.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ import io
 import json
 import logging
 import threading
+from dataclasses import dataclass
 
 import httpx
 from PIL import Image
@@ -42,6 +47,10 @@ DEADLINE_SECONDS = 150.0
 READ_TIMEOUT_SECONDS = 140.0
 MAX_REPLY_BYTES = 60 * 1024 * 1024  # base64 of a 4K PNG, with room to spare
 IMAGE_SIZES = ("1K", "2K", "4K")
+# Output tokens per image at each size, from Google's price list (Dec 2026). Used only
+# to estimate a call whose reply carried no usage.
+IMAGE_TOKENS = {"1K": 1120, "2K": 1680, "4K": 3780}
+INPUT_TOKENS_GUESS = 1120 + 200  # one photo plus the instructions
 # Calls in flight at once, site-wide. Each holds a worker thread for up to a minute or two.
 _slots = threading.BoundedSemaphore(3)
 
@@ -55,12 +64,22 @@ INSTRUCTIONS = (
 )
 
 
+@dataclass(frozen=True)
+class Usage:
+    """Tokens the model reported for one call."""
+
+    input: int = 0
+    output: int = 0
+    thought: int = 0
+
+
 class ExtractError(Exception):
     """User-facing reason a cut-out failed. `billed`: the model answered (it counts)."""
 
-    def __init__(self, message: str, billed: bool = False) -> None:
+    def __init__(self, message: str, billed: bool = False, usage: Usage | None = None) -> None:
         super().__init__(message)
         self.billed = billed
+        self.usage = usage
 
 
 class Busy(ExtractError):
@@ -81,8 +100,14 @@ def clean_key(value: object) -> str:
     return key
 
 
+def requested_size() -> str:
+    """The image size asked of the model ("" sends none: the model's default, 1K)."""
+    size = settings.gemini_image_size.upper()
+    return size if size in IMAGE_SIZES else ""
+
+
 def request_body(photo: bytes, mime: str, what: str) -> dict:
-    image_size = settings.gemini_image_size.upper()
+    image_size = requested_size()
     return {
         "model": settings.gemini_model,
         "input": [
@@ -94,7 +119,7 @@ def request_body(photo: bytes, mime: str, what: str) -> dict:
                 "type": "image",
                 "mime_type": "image/png",
                 "background": "transparent",
-                **({"image_size": image_size} if image_size in IMAGE_SIZES else {}),
+                **({"image_size": image_size} if image_size else {}),
             }
         ],
     }
@@ -154,6 +179,58 @@ def image_from_reply(reply: object) -> bytes:
     )
 
 
+def _count(usage: dict, *names: str) -> int | None:
+    for name in names:
+        value = usage.get(name)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+    return None
+
+
+def usage_from_reply(reply: object) -> Usage | None:
+    """Token usage from an Interactions reply (`usage`) or a generateContent one."""
+    if not isinstance(reply, dict):
+        return None
+    usage = reply.get("usage") or reply.get("usage_metadata") or reply.get("usageMetadata")
+    if not isinstance(usage, dict):
+        return None
+    tokens_in = _count(
+        usage, "total_input_tokens", "input_tokens", "promptTokenCount", "prompt_token_count"
+    )
+    tokens_out = _count(
+        usage,
+        "total_output_tokens",
+        "output_tokens",
+        "candidatesTokenCount",
+        "candidates_token_count",
+    )
+    if tokens_in is None and tokens_out is None:
+        return None
+    thought = _count(usage, "total_thought_tokens", "thoughtsTokenCount", "thoughts_token_count")
+    return Usage(tokens_in or 0, tokens_out or 0, thought or 0)
+
+
+def estimate_cost(usage: Usage | None, image_size: str) -> tuple[float, bool]:
+    """USD for one call on the site's key, and whether it was guessed (no usage sent).
+
+    Output tokens are priced as image output: the answer is an image, any text in it is
+    a few tokens. Thinking is priced as text output.
+    """
+    per = 1_000_000
+    if usage is not None and usage.output:
+        cost = (
+            usage.input * settings.gemini_price_input
+            + usage.output * settings.gemini_price_image
+            + usage.thought * settings.gemini_price_text
+        ) / per
+        return round(cost, 6), False
+    tokens_out = IMAGE_TOKENS.get(image_size, IMAGE_TOKENS["2K"])
+    cost = (
+        INPUT_TOKENS_GUESS * settings.gemini_price_input + tokens_out * settings.gemini_price_image
+    ) / per
+    return round(cost, 6), True
+
+
 def _error_status(body: bytes) -> str:
     try:
         err = json.loads(body).get("error", {})
@@ -162,8 +239,11 @@ def _error_status(body: bytes) -> str:
         return ""
 
 
-def call_model(photo: bytes, mime: str, what: str, api_key: str, own_key: bool) -> bytes:
-    """Ask the model for the cut-out; the PNG bytes it returned (not yet normalised)."""
+def call_model(
+    photo: bytes, mime: str, what: str, api_key: str, own_key: bool
+) -> tuple[bytes, Usage | None]:
+    """Ask the model for the cut-out: the PNG bytes it returned (not yet normalised) and
+    the tokens it reported. A billed ExtractError carries the usage too."""
     if not _slots.acquire(blocking=False):
         raise Busy("A few cut-outs are already running. Try again in a minute.")
     try:
@@ -212,7 +292,12 @@ def call_model(photo: bytes, mime: str, what: str, api_key: str, own_key: bool) 
         payload = json.loads(reply.body)
     except ValueError as exc:
         raise ExtractError("The image model sent back something unreadable.", billed=True) from exc
-    return image_from_reply(payload)
+    usage = usage_from_reply(payload)
+    try:
+        return image_from_reply(payload), usage
+    except ExtractError as exc:
+        exc.usage = usage
+        raise
 
 
 def has_transparency(png: bytes) -> bool:
