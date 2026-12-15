@@ -90,7 +90,8 @@ def normalise(data: bytes) -> Normalised:
         return _normalise(data)
 
 
-def _normalise(data: bytes) -> Normalised:
+def _decode(data: bytes) -> tuple[Image.Image, dict[str, str]]:
+    """Decode an upload safely: size and pixel caps, allowed formats, first frame, RGBA."""
     if not data:
         raise UploadError("The file is empty.")
     if len(data) > max_bytes():
@@ -114,7 +115,11 @@ def _normalise(data: bytes) -> Normalised:
         raise UploadError("That image has too many pixels (64 MP max).") from exc
     except Exception as exc:  # noqa: BLE001 - any decoder failure is a bad upload
         raise UploadError("That file isn't a readable image.") from exc
+    return im, meta
 
+
+def _normalise(data: bytes) -> Normalised:
+    im, meta = _decode(data)
     bbox = im.getchannel("A").point(lambda a: 255 if a >= ALPHA_CUTOFF else 0).getbbox()
     if not bbox:
         raise UploadError("That image is fully transparent.")
@@ -128,6 +133,29 @@ def _normalise(data: bytes) -> Normalised:
     png = buf.getvalue()
     sha = hashlib.sha256(png).hexdigest()
     return Normalised(png, sha, im.width, im.height, _thumbnail(im), meta)
+
+
+PHOTO_MAX_SIDE = 2048  # photos sent to an image model; plenty for picking out one subject
+
+
+def photo_for_model(data: bytes) -> tuple[bytes, str]:
+    """A photo re-encoded for an image model: (bytes, mime type).
+
+    Decoded with the same safety checks as `normalise`, so EXIF (GPS included) and
+    every other byte the user sent are dropped. Shrunk to PHOTO_MAX_SIDE; JPEG unless
+    it has transparency. Nothing is stored.
+    """
+    with _decode_slots:
+        im, _ = _decode(data)
+        if min(im.size) < MIN_SIDE:
+            raise UploadError(f"That image is too small ({im.width}x{im.height} px).")
+        im.thumbnail((PHOTO_MAX_SIDE, PHOTO_MAX_SIDE), Image.LANCZOS)
+        buf = io.BytesIO()
+        if im.getchannel("A").getextrema()[0] < 255:
+            im.save(buf, "PNG", compress_level=6)
+            return buf.getvalue(), "image/png"
+        im.convert("RGB").save(buf, "JPEG", quality=90)
+        return buf.getvalue(), "image/jpeg"
 
 
 def _thumbnail(im: Image.Image) -> bytes:

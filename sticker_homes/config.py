@@ -52,6 +52,19 @@ class Settings:
     cdn_zone_id: str = ""
     cdn_api_token: str = ""
     cdn_edge_ttl: int = IMAGE_MAX_AGE
+    # Cut-outs from photos (extract.py). The site's own Gemini key is optional: without
+    # it, only people who bring their own key can use the feature (if extract_byok).
+    gemini_api_key: str = field(default="", repr=False)
+    gemini_model: str = "gemini-nano-banana-3"
+    gemini_image_size: str = "2K"
+    # Cut-outs on the site's key: per user and for the whole site, per rolling 24 h.
+    extract_per_day: int = 5
+    extract_site_per_day: int = 50
+    extract_byok: bool = True
+
+    @property
+    def extract_enabled(self) -> bool:
+        return bool(self.gemini_api_key) or self.extract_byok
 
     @property
     def cdn_purge(self) -> bool:
@@ -135,6 +148,12 @@ def load_settings() -> Settings:
         cdn_zone_id=os.environ.get("HOMES_CDN_ZONE_ID", "").strip(),
         cdn_api_token=os.environ.get("HOMES_CDN_API_TOKEN", "").strip(),
         cdn_edge_ttl=_int("HOMES_CDN_EDGE_TTL", IMAGE_MAX_AGE),
+        gemini_api_key=os.environ.get("HOMES_GEMINI_API_KEY", "").strip(),
+        gemini_model=os.environ.get("HOMES_GEMINI_MODEL", "").strip() or "gemini-nano-banana-3",
+        gemini_image_size=os.environ.get("HOMES_GEMINI_IMAGE_SIZE", "").strip() or "2K",
+        extract_per_day=_int("HOMES_EXTRACT_PER_DAY", 5),
+        extract_site_per_day=_int("HOMES_EXTRACT_SITE_PER_DAY", 50),
+        extract_byok=_truthy(os.environ.get("HOMES_EXTRACT_BYOK", "1")),
     )
 
 

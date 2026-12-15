@@ -12,7 +12,7 @@ from litestar.exceptions import NotFoundException
 from litestar.params import Body, FromPath, FromQuery
 from litestar.response import Redirect, Template
 
-from .. import db, generators, services, storage
+from .. import db, extract, generators, services, storage
 from ..config import TERMS_UPDATED, settings
 from ..web import client_ip, flash, render, require_login, write_rate_limit
 
@@ -143,6 +143,7 @@ def library_page(
         description_max=services.DESCRIPTION_MAX,
         sorts=services.SORTS,
         sort=sort if sort in services.SORTS else "",
+        extract_enabled=settings.extract_enabled,
     )
 
 
@@ -166,6 +167,29 @@ def build_page(
         raise NotFoundException()
     meta = {k: gen[k] for k in ("id", "name", "blurb", "credit", "source", "license")}
     return render(request, "build.html.jinja", user=user, gen=meta, licenses=services.LICENSES)
+
+
+@get("/extract", sync_to_thread=True)
+def extract_page(request: Request, user: NamedDependency[dict | None]) -> Template:
+    """Cut a subject out of a photo with the image model, then save it as a sticker."""
+    if not settings.extract_enabled:
+        raise NotFoundException()
+    allowance = None
+    if user:
+        with db.read() as conn:
+            allowance = services.extract_allowance(conn, user)
+    return render(
+        request,
+        "extract.html.jinja",
+        user=user,
+        allowance=allowance,
+        byok=settings.extract_byok,
+        site_key=bool(settings.gemini_api_key),
+        per_day=settings.extract_per_day,
+        prompt_max=extract.PROMPT_MAX,
+        max_upload_mb=settings.max_upload_mb,
+        licenses=services.LICENSES,
+    )
 
 
 # The builder used to be called Generate; keep old links and bookmarks working.
@@ -514,6 +538,7 @@ router = Router(
         sticker_link,
         build_index,
         build_page,
+        extract_page,
         generate_redirect,
         generate_page_redirect,
         upload,

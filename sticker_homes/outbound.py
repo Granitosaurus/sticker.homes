@@ -44,13 +44,18 @@ def request(
     data: dict[str, str] | None = None,
     json: object = None,
     extensions: dict | None = None,
+    read_timeout: float = 10.0,
 ) -> Reply:
-    """One request, no redirects. The body is only read from a 200/201 response."""
+    """One request, no redirects. The body is only read from a 200/201 response.
+
+    `read_timeout` is the longest wait for any one read, the response headers included:
+    raise it for servers that think before they answer (image models).
+    """
 
     async def go() -> Reply:
         with anyio.fail_after(deadline):
             async with httpx.AsyncClient(
-                timeout=httpx.Timeout(10.0, connect=5.0), follow_redirects=False
+                timeout=httpx.Timeout(read_timeout, connect=5.0), follow_redirects=False
             ) as client:
                 req = client.build_request(
                     method,

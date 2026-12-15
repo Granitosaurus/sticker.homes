@@ -53,6 +53,12 @@ development client, which redirects to `127.0.0.1`.
 | `HOMES_CDN_ZONE_ID` | empty | Cloudflare zone of `HOMES_BASE_URL`; with the token, images that stop being public are purged from Cloudflare's cache |
 | `HOMES_CDN_API_TOKEN` | empty | Cloudflare API token with Zone > Cache Purge > Purge on that zone only |
 | `HOMES_CDN_EDGE_TTL` | `3600` | Seconds Cloudflare may keep a public image (`s-maxage`). Capped at 3600 unless both settings above are set |
+| `HOMES_GEMINI_API_KEY` | empty | The site's own Gemini API key for Cut out (`/extract`). Empty: only people who bring their own key can use it |
+| `HOMES_GEMINI_MODEL` | `gemini-nano-banana-3` | Image model for cut-outs (Nano Banana 3) |
+| `HOMES_GEMINI_IMAGE_SIZE` | `2K` | Cut-out resolution asked of the model: `1K`, `2K` or `4K` |
+| `HOMES_EXTRACT_PER_DAY` | `5` | Cut-outs per user per rolling 24 h on the site's key (admins: no limit). `0`: own keys only |
+| `HOMES_EXTRACT_SITE_PER_DAY` | `50` | Cut-outs for the whole site per rolling 24 h on the site's key |
+| `HOMES_EXTRACT_BYOK` | `1` | Let people use their own Gemini key (kept in their browser). With this off and no site key, Cut out is hidden |
 
 ## Admin CLI
 

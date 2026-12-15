@@ -232,6 +232,19 @@ CREATE TABLE IF NOT EXISTS claims (
 );
 CREATE INDEX IF NOT EXISTS claims_status ON claims (status);
 CREATE INDEX IF NOT EXISTS claims_ip ON claims (ip_hash, created_at);
+
+-- Cut-outs from photos sent to the image model (extract.py), for the daily limits on
+-- the site's own API key. Nothing about the photo or the prompt is kept. A call that
+-- never got an answer from the model is deleted again (it cost nothing).
+CREATE TABLE IF NOT EXISTS extractions (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    own_key    INTEGER NOT NULL DEFAULT 0,          -- 1: the user's own key paid for it
+    status     TEXT NOT NULL DEFAULT 'running',     -- running | done | empty
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS extractions_time ON extractions (own_key, created_at);
+CREATE INDEX IF NOT EXISTS extractions_user ON extractions (user_id, own_key, created_at);
 """
 )
 
@@ -289,7 +302,7 @@ WHEN OLD.banned = 0 AND NEW.banned = 1
 BEGIN INSERT INTO cdn_purge (sha) SELECT image_sha FROM stickers WHERE owner_id = NEW.id; END;
 """
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def _migrate(conn: sqlite3.Connection, version: int) -> None:
@@ -314,6 +327,8 @@ def _migrate(conn: sqlite3.Connection, version: int) -> None:
         _home_listing(conn)
     if version < 7:
         _stickers_autoincrement(conn)
+    if version < 8:
+        pass  # v8: the extractions table, created by SCHEMA above
 
 
 def _home_listing(conn: sqlite3.Connection) -> None:

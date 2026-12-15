@@ -120,6 +120,82 @@ def usage(conn: sqlite3.Connection, user: dict) -> dict:
     }
 
 
+# ------------------------------------------------------------- photo cut-outs
+#
+# Calls on the site's own Gemini key cost the site money, so they are counted per user
+# and for the whole site over a rolling 24 hours (extractions table). A call is counted
+# from the moment it starts, so parallel requests can't slip past the limit; one that
+# never got an answer from the model is taken back. Calls on the user's own key are
+# recorded (own_key = 1) but not limited here; the write rate limit still applies.
+
+EXTRACT_WINDOW = timedelta(hours=24)
+
+
+def _extractions_since(conn: sqlite3.Connection, user_id: int | None) -> list[str]:
+    since = db.iso(db.now() - EXTRACT_WINDOW)
+    sql = "SELECT created_at FROM extractions WHERE own_key = 0 AND created_at > ?"
+    args: tuple = (since,)
+    if user_id is not None:
+        sql += " AND user_id = ?"
+        args = (since, user_id)
+    return [r["created_at"] for r in conn.execute(sql + " ORDER BY created_at", args)]
+
+
+def _frees_up(times: list[str], limit: int) -> str:
+    """When the oldest counted call leaves the window, as 'about N hours'."""
+    oldest = db.parse_iso(times[len(times) - limit]) if len(times) >= limit > 0 else None
+    if oldest is None:
+        return "later"
+    hours = max(1, round((oldest + EXTRACT_WINDOW - db.now()).total_seconds() / 3600))
+    return f"in about {hours} hour{'s' * (hours != 1)}"
+
+
+def extract_allowance(conn: sqlite3.Connection, user: dict) -> dict:
+    """How many cut-outs this user has left on the site's key (None: no limit)."""
+    if not settings.gemini_api_key:
+        return {"site_key": False, "left": 0, "limit": 0}
+    if is_admin(user):
+        return {"site_key": True, "left": None, "limit": None}
+    mine = len(_extractions_since(conn, user["id"]))
+    site = len(_extractions_since(conn, None))
+    left = max(0, min(settings.extract_per_day - mine, settings.extract_site_per_day - site))
+    return {"site_key": True, "left": left, "limit": settings.extract_per_day}
+
+
+def start_extraction(conn: sqlite3.Connection, user: dict, own_key: bool) -> int:
+    """Count a cut-out before calling the model; raises InputError past the limits."""
+    if not own_key:
+        if not settings.gemini_api_key:
+            raise InputError("Cut-outs need your own Gemini API key here.")
+        if not is_admin(user):
+            mine = _extractions_since(conn, user["id"])
+            if len(mine) >= settings.extract_per_day:
+                raise InputError(
+                    f"You've used your {settings.extract_per_day} free cut-outs for the last "
+                    f"24 hours. The next one frees up "
+                    f"{_frees_up(mine, settings.extract_per_day)}, or add your own Gemini key."
+                )
+            site = _extractions_since(conn, None)
+            if len(site) >= settings.extract_site_per_day:
+                raise InputError(
+                    "The site's free cut-outs are used up for now. Try again "
+                    f"{_frees_up(site, settings.extract_site_per_day)}, or add your own Gemini key."
+                )
+    cur = conn.execute(
+        "INSERT INTO extractions (user_id, own_key, created_at) VALUES (?, ?, ?)",
+        (user["id"], int(own_key), db.iso(db.now())),
+    )
+    return cur.lastrowid
+
+
+def finish_extraction(conn: sqlite3.Connection, extraction_id: int, status: str) -> None:
+    """`done` or `empty` (the model answered: it counts), `refund` (no answer: it doesn't)."""
+    if status == "refund":
+        conn.execute("DELETE FROM extractions WHERE id = ?", (extraction_id,))
+    else:
+        conn.execute("UPDATE extractions SET status = ? WHERE id = ?", (status, extraction_id))
+
+
 # --------------------------------------------------------------------- stickers
 
 STICKER_STATUSES = ("private", "pending", "public", "rejected")

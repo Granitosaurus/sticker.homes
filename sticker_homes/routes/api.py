@@ -7,16 +7,17 @@ import re
 from typing import Annotated, Any
 
 from litestar import Request, Response, Router, delete, get, patch, post, put
+from litestar.datastructures import UploadFile
 from litestar.di import NamedDependency
 from litestar.enums import RequestEncodingType
 from litestar.exceptions import NotFoundException
 from litestar.params import Body, FromPath, FromQuery
 from litestar.response import File
 
-from .. import cdn, db, pipeline, render, services, storage
+from .. import cdn, db, extract, pipeline, render, services, storage
 from ..config import settings
 from ..web import require_login, write_rate_limit
-from .pages import UPLOAD_MAX_BODY, _files_from, ingest_all
+from .pages import UPLOAD_MAX_BODY, _files_from, ingest_all, read_upload
 
 Multipart = Annotated[dict[str, Any], Body(media_type=RequestEncodingType.MULTI_PART)]
 SHA_RE = re.compile(r"^([0-9a-f]{64})\.(png|webp)$")
@@ -444,6 +445,114 @@ def build(
     )
 
 
+# One photo (or one cut-out to save) plus a few form fields.
+ONE_IMAGE_MAX_BODY = (settings.max_upload_mb + 1) * 1024 * 1024
+
+
+def _one_file(data: dict[str, Any]) -> UploadFile | None:
+    files = _files_from(data)
+    return files[0] if len(files) == 1 else None
+
+
+@post(
+    "/api/extract",
+    sync_to_thread=True,
+    status_code=200,
+    guards=[require_login],
+    middleware=write_rate_limit,
+    request_max_body_size=ONE_IMAGE_MAX_BODY,
+)
+def extract_cutout(
+    request: Request, user: NamedDependency[dict | None], data: Multipart
+) -> Response:
+    """Cut a subject out of a photo: multipart {files: photo, prompt}. Answers the PNG.
+
+    `x-gemini-key` carries the user's own key, if they brought one. It is used for this
+    call only: not stored, not logged, not sent back.
+    """
+    if not settings.extract_enabled:
+        raise NotFoundException()
+    f = _one_file(data)
+    what = extract.clean_prompt(data.get("prompt"))
+    raw_key = request.headers.get("x-gemini-key", "")
+    own_key = extract.clean_key(raw_key) if settings.extract_byok else ""
+    if f is None:
+        return err("Pick one photo.")
+    if len(what) < 2:
+        return err("Say what to cut out, e.g. “the red umbrella”.")
+    if raw_key.strip() and not own_key:
+        return err("That doesn't look like a Gemini API key.")
+    try:
+        photo, mime = storage.photo_for_model(read_upload(f))
+    except storage.UploadError as exc:
+        return err(str(exc))
+    try:
+        with db.connect() as conn:
+            extraction_id = services.start_extraction(conn, user, bool(own_key))
+    except services.InputError as exc:
+        return err(str(exc), 429)
+    outcome = "refund"
+    try:
+        png = extract.call_model(
+            photo, mime, what, own_key or settings.gemini_api_key, bool(own_key)
+        )
+        outcome = "empty"
+        img = storage.normalise(png)
+        outcome = "done"
+    except extract.ExtractError as exc:
+        outcome = "empty" if exc.billed else "refund"
+        return err(str(exc), 429 if isinstance(exc, extract.Busy) else 502)
+    except storage.UploadError as exc:
+        return err(f"The model's image couldn't be used ({exc}). Try again.", 502)
+    finally:
+        with db.connect() as conn:
+            services.finish_extraction(conn, extraction_id, outcome)
+            left = services.extract_allowance(conn, user)["left"]
+    return Response(
+        img.png,
+        media_type="image/png",
+        headers={
+            "cache-control": "no-store",
+            "x-cutout-transparent": "1" if extract.has_transparency(img.png) else "0",
+            "x-cutouts-left": "" if own_key or left is None else str(left),
+        },
+    )
+
+
+@post(
+    "/api/extract/save",
+    sync_to_thread=True,
+    guards=[require_login],
+    middleware=write_rate_limit,
+    request_max_body_size=ONE_IMAGE_MAX_BODY,
+)
+def extract_save(user: NamedDependency[dict | None], data: Multipart) -> Response:
+    """Save a cut-out as a sticker: multipart {files: png, name, license}.
+
+    An ordinary upload (normalise + ingest: quotas, dedup) that also sets the name and
+    licence. Cut-outs default to All rights reserved: the photo is often someone
+    else's (a film still), and that licence keeps it out of the public library.
+    """
+    f = _one_file(data)
+    if f is None:
+        return err("Nothing to save.")
+    name = services.clean_text(data.get("name"), services.NAME_MAX) or "cut-out"
+    license = data.get("license") if data.get("license") in services.LICENSES else "arr"
+    try:
+        img = storage.normalise(read_upload(f))
+        with db.connect() as conn:
+            sticker, created = services.ingest(conn, user, img, "cut-out.png")
+            if created:
+                sticker = services.update_sticker(
+                    conn, user, sticker["id"], name=name, license=license
+                )
+    except (services.InputError, storage.UploadError) as exc:
+        return err(str(exc))
+    return Response(
+        {"sticker": services.sticker_json(sticker, user), "created": created}, status_code=200
+    )
+
+
 def _sticker_op(user: dict, sticker_id: int, fn) -> Response:
     try:
         with db.connect() as conn:
@@ -524,6 +633,8 @@ router = Router(
         sticker_like,
         sticker_unlike,
         build,
+        extract_cutout,
+        extract_save,
         home_state,
         home_stickers,
         sheet_create,
