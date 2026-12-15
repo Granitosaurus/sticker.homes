@@ -18,8 +18,9 @@ import threading
 from functools import cache
 from pathlib import Path
 
+import numpy as np
 import resvg_py
-from PIL import Image
+from PIL import Image, ImageFilter
 from PIL.PngImagePlugin import PngInfo
 
 DIR = Path(__file__).parent / "static" / "generators"
@@ -76,7 +77,7 @@ def clean_selection(gen: dict, data: object) -> dict:
         else:
             raise GeneratorError(f"Unknown {layer['label'].lower()} option.")
         if layer["fill"]:
-            colors[key] = _color(colors_in.get(key), "#FFFFFF")
+            colors[key] = _color(colors_in.get(key), layer.get("default", "#FFFFFF"))
     if not any(parts_in.get(layer["key"]) for layer in gen["layers"]):
         raise GeneratorError("Pick at least one part.")
     return {
@@ -117,9 +118,23 @@ def _fragment(layer: dict, sel: dict) -> str:
     pid = sel["parts"].get(layer["key"])
     if not pid:
         return ""
-    frag = layer["by_id"][pid]["svg"]
-    colour = sel["colors"].get(layer.get("color_from", layer["key"]), "#FFFFFF")
-    return frag.replace("{{FILL}}", colour).replace("{{STROKE}}", sel["stroke"])
+    return paint(layer["by_id"][pid]["svg"], layer, sel)
+
+
+def paint(frag: str, layer: dict, sel: dict, uid: str = "") -> str:
+    """Fill in a part's colours (keep in step with paint in build.js).
+
+    {{FILL}} is paper (the layer's colour, or the one it borrows with color_from),
+    {{INK}} the part's own colour on its ink (or the one it borrows with ink_from),
+    {{STROKE}} the line colour shared by the whole sticker. {{UID}} names the part's
+    clip path; it only has to be unique within one picture.
+    """
+    key = layer["key"]
+    colours = sel["colors"]
+    paper = colours.get(layer.get("color_from", key), "#FFFFFF")
+    ink = colours.get(layer.get("ink_from", key), sel["stroke"])
+    frag = frag.replace("{{FILL}}", paper).replace("{{INK}}", ink)
+    return frag.replace("{{STROKE}}", sel["stroke"]).replace("{{UID}}", uid or f"clip-{key}")
 
 
 def fit_print(frag: str, box: list[int], slot: list[int] | None) -> str:
@@ -138,18 +153,21 @@ def fit_print(frag: str, box: list[int], slot: list[int] | None) -> str:
     return f'<g transform="translate({tx:.2f} {ty:.2f}) scale({k:.4f})">{frag}</g>'
 
 
-def compose_svg(gen: dict, sel: dict) -> str:
+def compose_svg(gen: dict, sel: dict, only: set[str] | None = None) -> str:
+    """The sticker as SVG; `only` draws just those layers, in the same frame (for checks)."""
     x, y, w, h = view_for(gen, sel)
     slots = [layer for layer in gen["layers"] if "into" in layer]
     groups = []
     for layer in gen["layers"]:
         if "into" in layer or not (frag := _fragment(layer, sel)):
             continue
+        if only is not None and layer["key"] not in only:
+            continue
         host = layer["by_id"][sel["parts"][layer["key"]]]
         for slot in slots:
             if slot["into"] != layer["key"]:
                 continue
-            inner = _fragment(slot, sel)
+            inner = _fragment(slot, sel) if only is None or slot["key"] in only else ""
             if inner:
                 box = slot["by_id"][sel["parts"][slot["key"]]]["box"]
                 inner = fit_print(inner, box, host.get("slot"))
@@ -183,3 +201,44 @@ def render_png(gen: dict, sel: dict, title: str = "") -> bytes:
     out = io.BytesIO()
     Image.open(io.BytesIO(bytes(raw))).save(out, "PNG", pnginfo=info)
     return out.getvalue()
+
+
+def colour_users(gen: dict, key: str) -> set[str]:
+    """The layers a colour paints: its own, and those that borrow it."""
+    return {
+        layer["key"]
+        for layer in gen["layers"]
+        if key in (layer["key"], layer.get("color_from"), layer.get("ink_from"))
+    }
+
+
+def colour_leaks(gen: dict, sel: dict, width: int = 400) -> dict[str, tuple[int, int]]:
+    """Change each part colour in turn and see which pixels change.
+
+    Returns {layer key: (pixels changed, pixels changed outside the parts that use
+    that colour)}. A colour must only reach its own part (and parts that borrow it,
+    such as eyebrows following the hair), so the second number should be 0.
+    """
+
+    def draw(s: dict, only: set[str] | None = None):
+        png = resvg_py.svg_to_bytes(svg_string=compose_svg(gen, s, only), width=width)
+        return np.asarray(Image.open(io.BytesIO(bytes(png))).convert("RGBA"), dtype=np.int16)
+
+    base = draw(sel)
+    out = {}
+    for layer in gen["layers"]:
+        key = layer["key"]
+        users = colour_users(gen, key)
+        if not layer["fill"] or not any(sel["parts"].get(k) for k in users):
+            continue
+        new = "#FF00FF" if sel["colors"][key] != "#FF00FF" else "#00FF00"
+        changed = (abs(draw(_with_colour(sel, key, new)) - base) > 2).any(axis=2)
+        mine = draw(sel, users)[..., 3] > 0
+        near = Image.fromarray(mine.astype("uint8") * 255).filter(ImageFilter.MaxFilter(5))
+        outside = changed & ~(np.asarray(near) > 0)
+        out[key] = (int(changed.sum()), int(outside.sum()))
+    return out
+
+
+def _with_colour(sel: dict, key: str, colour: str) -> dict:
+    return {**sel, "colors": {**sel["colors"], key: colour}}

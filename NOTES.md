@@ -192,7 +192,7 @@ Why things are the way they are. First iteration: 2026-12-06.
   "generator" (`generators.py`, `static/generators/*.json`).
 
 - A generator is one JSON file in `static/generators/` (layers, each with options holding an SVG
-  fragment with `{{FILL}}`/`{{STROKE}}` placeholders). It's built by `scripts/build_openpeeps.py`
+  fragment with `{{FILL}}`/`{{STROKE}}`/`{{INK}}` placeholders, see "Colours" below). It's built by `scripts/build_openpeeps.py`
   from a react-peeps checkout (the Open Peeps art is CC0; see `static/generators/NOTICE.md`).
   v1 is busts only; sitting/standing poses exist upstream but aren't extracted.
 - The same JSON drives the browser preview (`static/build.js`, `compose`) and the saved PNG
@@ -211,7 +211,24 @@ Why things are the way they are. First iteration: 2026-12-06.
   layer at its `{{key}}` placeholder, e.g. a shirt print), `fill_label`.
 - Open Peeps has a single "paper" colour: the outfit's fill paints the fabric and the neck/hands, and
   the hair part's fill paints the face. So hair has `color_from: body` and the colour row reads "Skin
-  and outfit colour"; giving hair its own colour split the skin in two (fixed after v0.6).
+  and outfit colour"; giving hair its own paper colour split the skin in two (fixed after v0.6). The
+  hair's own colour goes on its ink only.
+- Colours: `{{FILL}}` is paper (the layer's colour, or `color_from`'s), `{{STROKE}}` the line colour of
+  the whole sticker, `{{INK}}` the part's own colour on its lines (or `ink_from`'s, e.g. Notionists
+  eyebrows follow the hair). `{{UID}}` names a part's clip path and is made unique per drawing (the
+  page shows a part in the preview and a thumbnail). `generators.paint` / `paint` in build.js.
+  Layer `fill: true` means the layer has a colour row; `ink: true` layers pick random colours from
+  the darker half of the palette and default to `default` (#000000).
+- Hair, beards and glasses are drawn in ink, so through v0.7 the only control that recoloured them was
+  the line colour, shown under every tab, which recoloured every line ("hair colour leaks into
+  everything"). Now their ink is `{{INK}}`. Open Peeps hair ink is one path for the hair *and* the
+  jaw/ear outline, so the build script draws it twice: line colour, then `{{INK}}` clipped to where the
+  ink is thick (`genlib.mass`: an opening of radius 11, traced to a path with `genlib.trace`).
+  Hairstyles that are mostly outline (Bald, Bangs, Mohawk, Beanie, Corn Rows, ...) have no hair
+  colour, and the colour row hides when the chosen part doesn't use its colour. Dark clothing areas
+  are ink too, so they still follow the line colour.
+- Leak check: `generators.colour_leaks` changes each part colour and counts changed pixels outside
+  the layers that use that colour; `build_check.py` flags any, and tests run it on random builds.
 - Notionists shirt prints are drawn in `currentColor`; each outfit wraps `{{graphic}}` in
   `<g color="{{STROKE}}">` or `<g color="{{FILL}}">`, whichever stands out on that shirt (the build
   script samples it). This replaced upstream's white print + `mix-blend-mode: difference`, which turned
@@ -220,8 +237,9 @@ Why things are the way they are. First iteration: 2026-12-06.
   (`generators.fit_print` / `fitPrint`), so it isn't cut off by the jacket.
 - Parts must not use `style` attributes (CSP), and no part needs a class or blend mode any more.
 - Visual check: `uv run python scripts/build_check.py` renders seeded random builds, every print on
-  every outfit (and every part with `--sweep`) exactly as saved, flags crops at the image edge and
-  prints spilling out of their slot, and writes contact sheets + `report.md` to `build-check/`.
+  every outfit (and every part with `--sweep`) exactly as saved, flags crops at the image edge,
+  prints spilling out of their slot and colour leaks, and writes contact sheets + `report.md` to
+  `build-check/`.
   Add `--review` (and `uv run --with anthropic`) to have Claude look at each sheet for visual bugs;
   it needs `ANTHROPIC_API_KEY` or an `ant auth login` profile and skips cleanly without one.
   `STICKER_REVIEW_MODEL` overrides the model.

@@ -155,14 +155,18 @@ def test_parts_that_overflow_the_canvas_are_not_cropped():
 def test_open_peeps_skin_is_one_colour():
     # Open Peeps has one "paper" colour: the outfit paints neck and hands, the hair
     # part paints the face. Both must share the outfit colour or the skin splits.
+    # The hair's own colour goes on its ink, never its paper.
     gen = generators.get("openpeeps")
     hair = gen["layers"][1]
-    assert hair["key"] == "hair" and hair["color_from"] == "body" and not hair["fill"]
+    assert hair["key"] == "hair" and hair["color_from"] == "body" and hair["ink"]
     sel = generators.clean_selection(
         gen, {**SEL, "colors": {"body": "#123456", "hair": "#ABCDEF", "facial_hair": "#2B2B2B"}}
     )
     svg = generators.compose_svg(gen, sel)
-    assert "#ABCDEF" not in svg and svg.count("#123456") >= 2
+    assert svg.count("#123456") >= 2
+    # the hair colour is only on the ink overlay, clipped to the hair itself
+    before, after = svg.split('clip-path="url(#clip-hair)"')
+    assert "#ABCDEF" not in before and "#ABCDEF" in after
 
 
 def test_notionists_prints_contrast_and_fit_their_outfit():
@@ -209,3 +213,40 @@ def test_random_builds_are_not_cropped(gen_id):
         im = Image.open(io.BytesIO(generators.render_png(gen, sel)))
         x0, y0, x1, y1 = im.getchannel("A").getbbox()
         assert x0 > 0 and y0 > 0 and x1 < im.width and y1 < im.height, parts
+
+
+@pytest.mark.parametrize("gen_id", ["openpeeps", "notionists"])
+def test_part_colours_stay_on_their_part(gen_id):
+    # changing one part's colour must only repaint that part (and parts that borrow
+    # its colour, like eyebrows following the hair); the full run is build_check.py
+    gen = generators.get(gen_id)
+    rng = random.Random(f"leak-{gen_id}")
+    for _ in range(3):
+        parts = {layer["key"]: rng.choice(layer["options"])["id"] for layer in gen["layers"]}
+        colors = {layer["key"]: "#3B6FD4" for layer in gen["layers"] if layer["fill"]}
+        sel = generators.clean_selection(gen, {"parts": parts, "colors": colors})
+        for key, (_changed, outside) in generators.colour_leaks(gen, sel, width=240).items():
+            assert outside == 0, (key, parts)
+
+
+def test_line_colour_leaves_part_colours_alone():
+    # hair, beards and glasses have their own colour; the line colour is everything else
+    gen = generators.get("notionists")
+    parts = {"hair": "variant01", "beard": "variant01", "glasses": "variant01"}
+    sel = generators.clean_selection(gen, {"parts": parts, "colors": {"hair": "#8B5A2B"}})
+    svg = generators.compose_svg(gen, {**sel, "stroke": "#FF00FF"})
+    hair = generators.paint(gen["layers"][3]["by_id"]["variant01"]["svg"], gen["layers"][3], sel)
+    assert "#8B5A2B" in hair and "#FF00FF" not in hair and "#8B5A2B" in svg
+
+
+def test_the_leak_check_catches_a_leak(monkeypatch):
+    # the bug it guards against: a part's colour repainting every line
+    gen = generators.get("openpeeps")
+    sel = generators.clean_selection(gen, SEL)
+    real = generators.paint
+
+    def leaky(frag, layer, s, uid=""):
+        return real(frag.replace("{{STROKE}}", "{{INK}}"), {**layer, "ink_from": "hair"}, s, uid)
+
+    monkeypatch.setattr(generators, "paint", leaky)
+    assert generators.colour_leaks(gen, sel, width=240)["hair"][1] > 0

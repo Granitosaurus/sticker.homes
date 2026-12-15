@@ -6,7 +6,10 @@
 
 Notionists by Zoish (https://heyzoish.gumroad.com/l/notionists) is CC0. DiceBear
 describes it as an element tree with two named colours: "ink" becomes {{STROKE}}
-and "paper" {{FILL}}.
+and "paper" {{FILL}}. Hair, beards, glasses and eyebrows are drawn in ink, so on
+those layers ink becomes {{INK}}, the part's own colour (eyebrows follow the hair),
+and their paper stays white; otherwise the only way to recolour them would be the
+line colour, which recolours every line in the sticker.
 
 Some outfits hold a printed graphic. It's its own layer ("into": "clothes"),
 substituted for the {{graphic}} placeholder inside the chosen outfit. DiceBear
@@ -34,17 +37,17 @@ LAYERS = [
     ("clothes", "clothes", "Outfit", {"required": True}),
     ("graphic", "clothesGraphic", "Print", {"into": "clothes", "chance": 0.5}),
     # required: the head shape has no outline on top, the hair provides it
-    ("hair", "hair", "Hair", {"required": True}),
+    ("hair", "hair", "Hair", {"required": True, "ink": True, "default": "#000000"}),
     ("mouth", "mouth", "Mouth", {}),
-    ("beard", "beard", "Beard", {"chance": 0.2}),
+    ("beard", "beard", "Beard", {"chance": 0.2, "ink": True, "default": "#000000"}),
     ("nose", "nose", "Nose", {}),
     ("eyes", "eyes", "Eyes", {}),
-    ("glasses", "glasses", "Glasses", {"chance": 0.25}),
-    ("eyebrows", "eyebrows", "Eyebrows", {}),
+    ("glasses", "glasses", "Glasses", {"chance": 0.25, "ink": True, "default": "#000000"}),
+    ("eyebrows", "eyebrows", "Eyebrows", {"ink_from": "hair"}),
     ("gesture", "gesture", "Gesture", {"chance": 0.15, "color_from": "head"}),
 ]
 # layers whose "paper" areas the user can colour; elsewhere it stays white
-COLOURABLE = {"head", "clothes", "hair", "beard", "glasses"}
+COLOURABLE = {"head", "clothes"}
 COLOURS = {"ink": "{{STROKE}}", "paper": "{{FILL}}"}
 # the site's CSP forbids style attributes; neither of these needs translating
 STYLES = {"mix-blend-mode:difference", "mask-type:alpha"}
@@ -144,6 +147,8 @@ def main(source: Path) -> None:
                 frag = f'<g fill="{root_fill}">{frag}</g>'
             if key not in COLOURABLE and "color_from" not in extra:
                 frag = frag.replace("{{FILL}}", "#FFFFFF")
+            if extra.get("ink") or "ink_from" in extra:
+                frag = frag.replace("{{STROKE}}", "{{INK}}")
             slot = None
             if "{{graphic}}" in frag:
                 frag, slot = place_print(frag, art, print_area)
@@ -164,7 +169,9 @@ def main(source: Path) -> None:
                 "key": key,
                 "label": name,
                 "transform": transform,
-                "fill": key in COLOURABLE and any("{{FILL}}" in o["svg"] for o in options),
+                # whether it has a colour of its own (paper, or ink for "ink" layers)
+                "fill": extra.get("ink", False)
+                or (key in COLOURABLE and any("{{FILL}}" in o["svg"] for o in options)),
                 "chance": 1,
                 "box": genlib.union(boxes),
                 "options": options,
