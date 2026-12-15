@@ -336,10 +336,11 @@ Why things are the way they are. First iteration: 2026-12-06.
   (`HOMES_EXTRACT_SITE_PER_DAY`, default 50) per rolling 24 h, in the `extractions` table
   (no photo or prompt kept). A call is counted before it goes out, so parallel requests
   can't slip past; a call the model never answered (network error, non-200) is deleted
-  again, an answer without an image still counts. Admins have no per-user or site limit
-  (their calls still count towards the site total). At most 3 calls in flight site-wide
-  (`extract._slots`, 429 past that), and the per-IP write rate limit applies to every call
-  (admins excepted, as everywhere).
+  again, an answer without an image still counts. Admins are never throttled: no per-user or
+  site limit, no in-flight slot, no per-IP rate limit. Their calls don't use up the
+  site-wide allowance for everyone else, but are still recorded and priced. Everyone else:
+  at most 3 calls in flight site-wide (`extract._slots`, 429 past that), and the per-IP
+  write rate limit applies to every call.
 - Bring your own key (`HOMES_EXTRACT_BYOK`, on by default): the key stays in the user's
   browser (`localStorage` if they tick "remember", otherwise `sessionStorage`) and goes only
   in the `x-gemini-key` header of `/api/extract`. The server uses it for that one call; it

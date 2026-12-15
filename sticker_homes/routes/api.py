@@ -495,7 +495,12 @@ def extract_cutout(
     usage = None
     try:
         png, usage = extract.call_model(
-            photo, mime, what, own_key or settings.gemini_api_key, bool(own_key)
+            photo,
+            mime,
+            what,
+            own_key or settings.gemini_api_key,
+            bool(own_key),
+            admin=services.is_admin(user),
         )
         outcome = "empty"
         img = storage.normalise(png)

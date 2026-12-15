@@ -240,11 +240,15 @@ def _error_status(body: bytes) -> str:
 
 
 def call_model(
-    photo: bytes, mime: str, what: str, api_key: str, own_key: bool
+    photo: bytes, mime: str, what: str, api_key: str, own_key: bool, admin: bool = False
 ) -> tuple[bytes, Usage | None]:
     """Ask the model for the cut-out: the PNG bytes it returned (not yet normalised) and
-    the tokens it reported. A billed ExtractError carries the usage too."""
-    if not _slots.acquire(blocking=False):
+    the tokens it reported. A billed ExtractError carries the usage too.
+
+    Admins don't take one of the in-flight slots: they are never turned away as busy.
+    """
+    slot = not admin
+    if slot and not _slots.acquire(blocking=False):
         raise Busy("A few cut-outs are already running. Try again in a minute.")
     try:
         try:
@@ -264,7 +268,8 @@ def call_model(
             log.warning("cut-out request failed: %s", type(exc).__name__)
             raise ExtractError("Couldn't reach the image model. Try again in a minute.") from exc
     finally:
-        _slots.release()
+        if slot:
+            _slots.release()
 
     if reply.status != 200:
         detail = _error_status(reply.body)

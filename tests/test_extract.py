@@ -152,10 +152,44 @@ def test_site_wide_limit(client, model):
 
 def test_admins_have_no_limit(client, model):
     login_as(client, make_user(admin=True))
-    for _ in range(4):
+    for _ in range(4):  # past both the per-user (2) and the site-wide (3) limit
         r = cut(client)
         assert r.status_code == 200
         assert r.headers["x-cutouts-left"] == ""
+    assert counted() == 4  # still recorded, so they're priced
+
+
+def test_admin_calls_leave_the_site_allowance_to_everyone_else(client, model):
+    login_as(client, make_user("root@example.social", admin=True))
+    for _ in range(4):
+        assert cut(client).status_code == 200
+    login_as(client, make_user("bob@example.social"))
+    r = cut(client)
+    assert r.status_code == 200 and r.headers["x-cutouts-left"] == "1"
+
+
+def test_admins_go_past_a_full_site_allowance(client, model):
+    for name in ("a", "b"):
+        login_as(client, make_user(f"{name}@example.social"))
+        for _ in range(2 if name == "a" else 1):
+            assert cut(client).status_code == 200
+    login_as(client, make_user("c@example.social"))
+    assert cut(client).status_code == 429  # the site's 3 are used up
+    login_as(client, make_user("root@example.social", admin=True))
+    assert cut(client).status_code == 200
+
+
+def test_admins_are_never_busy(client, model):
+    for _ in range(3):
+        assert extract._slots.acquire(blocking=False)
+    try:
+        login_as(client, make_user())
+        assert cut(client).status_code == 429
+        login_as(client, make_user("root@example.social", admin=True))
+        assert cut(client).status_code == 200
+    finally:
+        for _ in range(3):
+            extract._slots.release()
 
 
 def test_failed_call_is_not_counted(client, model):

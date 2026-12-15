@@ -132,13 +132,23 @@ EXTRACT_WINDOW = timedelta(hours=24)
 
 
 def _extractions_since(conn: sqlite3.Connection, user_id: int | None) -> list[str]:
+    """Calls on the site's key in the window: one user's, or everyone's but admins'.
+
+    Admins are never limited, and their calls don't use up the site-wide allowance
+    either, so testing by an admin can't lock other people out. They are still priced.
+    """
     since = db.iso(db.now() - EXTRACT_WINDOW)
-    sql = "SELECT created_at FROM extractions WHERE own_key = 0 AND created_at > ?"
+    sql = "SELECT e.created_at FROM extractions e WHERE e.own_key = 0 AND e.created_at > ?"
     args: tuple = (since,)
     if user_id is not None:
-        sql += " AND user_id = ?"
+        sql += " AND e.user_id = ?"
         args = (since, user_id)
-    return [r["created_at"] for r in conn.execute(sql + " ORDER BY created_at", args)]
+    else:
+        sql += (
+            " AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = e.user_id"
+            " AND u.is_admin = 1 AND u.banned = 0)"
+        )
+    return [r["created_at"] for r in conn.execute(sql + " ORDER BY e.created_at", args)]
 
 
 def _frees_up(times: list[str], limit: int) -> str:
