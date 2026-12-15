@@ -11,6 +11,8 @@ a saved sticker (generators.render_png), so what you see is what users get.
 Automatic checks, no network needed:
 - crop: a part touches the edge of the picture, so something was cut off.
 - print: a print is wider than the strip of shirt its outfit shows.
+- colour: changing one part's colour changes pixels outside that part (a leak),
+  or changes nothing although the chosen part is drawn in that colour.
 
 With --review, contact sheets of the renders are sent to Claude, which lists the
 visual bugs it sees (parts not lining up, gaps, odd colours, cut-off art). It
@@ -39,7 +41,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sticker_homes import generators  # noqa: E402
 
-# same as PALETTE in static/build.js, so random picks look like the page's
+# same as PALETTE in static/build.js, so random picks look like the page's (parts
+# coloured on their lines pick from the darker half, like INK_PALETTE there)
 PALETTE = [
     "#FFFFFF", "#FFD6E0", "#FFE9A8", "#B8E8C0", "#BFE3FF", "#D8C8FF",
     "#FF7A59", "#F4C430", "#2F9E8F", "#3B6FD4", "#7B4BB5", "#8B5A2B", "#2B2B2B",
@@ -69,7 +72,7 @@ def random_selection(gen: dict, rng: random.Random) -> dict:
         on = rng.random() < layer.get("chance", 1)
         parts[layer["key"]] = rng.choice(layer["options"])["id"] if on else None
         if layer["fill"]:
-            colors[layer["key"]] = rng.choice(PALETTE)
+            colors[layer["key"]] = rng.choice(PALETTE[6:] if layer.get("ink") else PALETTE)
     return {"parts": parts, "colors": colors, "mirror": rng.random() < 0.5}
 
 
@@ -132,6 +135,19 @@ def check(case: Case, im: Image.Image) -> None:
         k = min(1, strip[2] / bw, strip[3] / bh)
         if k * bw > strip[2] + 0.5 or k * bh > strip[3] + 0.5:
             case.problems.append(f"print: {pid} is wider than the shirt on {hid}")
+
+
+def check_colours(case: Case) -> None:
+    gen = generators.get(case.set_id)
+    for key, (changed, outside) in generators.colour_leaks(gen, case.sel).items():
+        if outside:
+            case.problems.append(f"colour: {key} colour changes {outside} pixels outside it")
+        layer = next(la for la in gen["layers"] if la["key"] == key)
+        pid = case.sel["parts"].get(key)
+        svg = layer["by_id"][pid]["svg"] if pid else ""
+        own = "{{INK}}" in svg or ("color_from" not in layer and "{{FILL}}" in svg)
+        if own and not changed:
+            case.problems.append(f"colour: {key} colour doesn't change {pid}")
 
 
 def render(case: Case, out: Path) -> Image.Image:
@@ -321,6 +337,8 @@ def main() -> int:
     for case in cases:
         im = render(case, args.out)
         check(case, im)
+        if case.name.startswith("random-"):
+            check_colours(case)
         images.append(im)
     made = sheets(cases, images, args.out)
     bugs = review(made) if args.review else None

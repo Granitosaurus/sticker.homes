@@ -7,7 +7,7 @@
   const CSRF = document.querySelector('meta[name="csrf-token"]')?.content || "";
   const $ = sel => root.querySelector(sel);
   const preview = $("[data-preview]"), tabs = $("[data-tabs]"), colors = $("[data-colors]");
-  const grid = $("[data-options]"), status = $("[data-status]");
+  const grid = $("[data-options]"), status = $("[data-status]"), line = $("[data-line]");
   const SVG = "http://www.w3.org/2000/svg";
   const PALETTE = ["#FFFFFF", "#FFD6E0", "#FFE9A8", "#B8E8C0", "#BFE3FF", "#D8C8FF",
     "#FF7A59", "#F4C430", "#2F9E8F", "#3B6FD4", "#7B4BB5", "#8B5A2B", "#2B2B2B"];
@@ -15,14 +15,26 @@
   let gen, active = 0;
   const sel = {parts: {}, colors: {}, stroke: "#000000", mirror: false};
 
+  // hair, beards and glasses take their colour on their lines: keep those readable
+  const INK_PALETTE = PALETTE.slice(6);
+
   const pick = a => a[Math.floor(Math.random() * a.length)];
-  const paint = (frag, colour) =>
-    frag.replaceAll("{{FILL}}", colour || "#FFFFFF").replaceAll("{{STROKE}}", sel.stroke);
+  let uid = 0;
+  // Fill in a part's colours (keep in step with generators.paint): {{FILL}} is
+  // paper, {{INK}} the part's own colour on its lines, {{STROKE}} the line colour
+  // of the whole sticker. {{UID}} names a clip path; the preview and a thumbnail
+  // can show the same part, so every copy gets its own id.
+  function paint(frag, L) {
+    const paper = sel.colors[L.color_from || L.key] || "#FFFFFF";
+    const ink = sel.colors[L.ink_from || L.key] || sel.stroke;
+    return frag.replaceAll("{{FILL}}", paper).replaceAll("{{INK}}", ink)
+      .replaceAll("{{STROKE}}", sel.stroke).replaceAll("{{UID}}", `part-clip-${++uid}`);
+  }
   // The chosen part of one layer, coloured; "" when the layer is off.
   function fragment(L) {
     const id = sel.parts[L.key];
     if (!id) return "";
-    return paint(L.options.find(o => o.id === id).svg, sel.colors[L.color_from || L.key]);
+    return paint(L.options.find(o => o.id === id).svg, L);
   }
 
   // Default view, widened to hold every chosen part (a few poses overflow it).
@@ -88,7 +100,7 @@
     s.setAttribute("aria-hidden", "true");
     // a print takes its colour from the outfit it's on, so show it in line colour here
     if (L.into) s.setAttribute("color", sel.stroke);
-    let frag = o ? paint(o.svg, sel.colors[L.color_from || L.key]) : "";
+    let frag = o ? paint(o.svg, L) : "";
     frag = frag.replace(/\{\{[a-z_]+\}\}/g, ""); // empty slots
     s.innerHTML = L.transform ? `<g transform="${L.transform}">${frag}</g>` : frag;
     return s;
@@ -158,17 +170,20 @@
       a.addEventListener("click", () => { active = i; render(); });
       return a;
     }));
-    const rows = [];
-    if (L.fill) rows.push(colourRow(`${L.fill_label || L.label} colour`, sel.colors[L.key], c => { sel.colors[L.key] = c; render(); }));
-    rows.push(colourRow("Line colour", sel.stroke, c => { sel.stroke = c; render(); }));
-    colors.replaceChildren(...rows);
+    // a part's own colour sits with its parts; the line colour is the whole sticker's
+    // only when the chosen part shows it (Bald has no hair to colour)
+    const o = option(L), own = L.fill && o &&
+      (o.svg.includes("{{INK}}") || (!L.color_from && o.svg.includes("{{FILL}}")));
+    colors.replaceChildren(...(own ? [colourRow(`${L.fill_label || L.label} colour`, sel.colors[L.key], c => { sel.colors[L.key] = c; render(); })] : []));
+    colors.hidden = !own;
+    line.replaceChildren(colourRow("Line colour", sel.stroke, c => { sel.stroke = c; render(); }));
     grid.replaceChildren(...(L.required ? [] : [tile(L, null)]), ...L.options.map(o => tile(L, o)));
   }
 
   function randomise() {
     for (const L of gen.layers) {
       sel.parts[L.key] = Math.random() < (L.chance ?? 1) ? pick(L.options).id : null;
-      if (L.fill) sel.colors[L.key] = pick(PALETTE);
+      if (L.fill) sel.colors[L.key] = pick(L.ink ? INK_PALETTE : PALETTE);
     }
     sel.mirror = Math.random() < 0.5;
     $("[data-mirror]").checked = sel.mirror;
