@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 
 import anyio
@@ -20,7 +21,7 @@ from litestar.static_files import create_static_files_router
 from litestar.template.config import TemplateConfig
 from litestar.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import cdn, db, services
+from . import cdn, db, services, webstats
 from . import render as render_mod
 from .config import settings
 from .routes import admin, api, auth, meta, pages
@@ -55,6 +56,34 @@ async def background_loop() -> None:
         await asyncio.sleep(LOOP_INTERVAL_SECONDS)
 
 
+def stats_events() -> dict[str, int]:
+    """Aggregate activity counts for the operator dashboard (numbers only, no content)."""
+    since = db.iso(db.now() - timedelta(hours=24))
+
+    with db.read() as conn:
+
+        def count(sql: str, *args: str) -> int:
+            return conn.execute(sql.replace("COUNT(*)", "COUNT(*) AS n"), args).fetchone()["n"]
+
+        return {
+            "users_total": count("SELECT COUNT(*) FROM users"),
+            "users_new_24h": count("SELECT COUNT(*) FROM users WHERE created_at >= ?", since),
+            "logins_24h": count("SELECT COUNT(*) FROM users WHERE last_login_at >= ?", since),
+            "stickers_total": count("SELECT COUNT(*) FROM stickers"),
+            "stickers_new_24h": count("SELECT COUNT(*) FROM stickers WHERE created_at >= ?", since),
+            "homes_total": count("SELECT COUNT(*) FROM homes"),
+            "homes_new_24h": count("SELECT COUNT(*) FROM homes WHERE created_at >= ?", since),
+            "exports_24h": count("SELECT COUNT(*) FROM exports WHERE created_at >= ?", since),
+            "exports_failed_24h": count(
+                "SELECT COUNT(*) FROM exports WHERE status = 'failed' AND created_at >= ?", since
+            ),
+            "claims_24h": count("SELECT COUNT(*) FROM claims WHERE created_at >= ?", since),
+        }
+
+
+stats = webstats.Stats("sticker.homes", settings.version, events=stats_events)
+
+
 @asynccontextmanager
 async def lifespan(app: Litestar) -> AsyncIterator[None]:
     db.init_db()
@@ -67,11 +96,14 @@ async def lifespan(app: Litestar) -> AsyncIterator[None]:
     with db.connect() as conn:
         if n := services.recover_exports(conn):
             log.info("re-queued %d interrupted exports", n)
-    task = asyncio.create_task(background_loop())
+    tasks = [asyncio.create_task(background_loop())]
+    if settings.stats_dir:
+        tasks.append(asyncio.create_task(webstats.writer(stats, Path(settings.stats_dir))))
     try:
         yield
     finally:
-        task.cancel()
+        for task in tasks:
+            task.cancel()
 
 
 def http_exception_handler(request: Request, exc: HTTPException) -> Response:
@@ -242,3 +274,4 @@ def create_app() -> Litestar:
 
 
 app = create_app()
+webstats.install(app, stats)  # counts everything, including 404s and 429s

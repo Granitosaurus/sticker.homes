@@ -25,7 +25,7 @@ MASTODON_SCOPES = "read:accounts"
 # bounds how long a taken-down image can still show for someone who saw it.
 IMAGE_MAX_AGE = 3600
 # Shown at the top of /terms. Change it whenever the wording of the terms changes.
-TERMS_UPDATED = "13 December 2026"
+TERMS_UPDATED = "15 December 2026"
 
 
 @dataclass(slots=True)
@@ -46,6 +46,8 @@ class Settings:
     contact_email: str = ""
     # URL or path of the public home the front page shows off; empty = most liked.
     homepage_home: str = ""
+    # Drop directory for the operator's traffic stats (see webstats.py); empty = off.
+    stats_dir: str = ""
     version: str = __version__
     # Cloudflare cache purge for /img/ (optional). With both set, images that stop being public
     # are purged from the edge, so the edge may keep public images longer than an hour.
@@ -155,6 +157,7 @@ def load_settings() -> Settings:
         render_workers=_int("HOMES_RENDER_WORKERS", 4),
         contact_email=os.environ.get("HOMES_CONTACT_EMAIL", "").strip(),
         homepage_home=os.environ.get("HOMES_HOMEPAGE_HOME", "").strip(),
+        stats_dir=os.environ.get("HOMES_STATS_DIR", "").strip(),
         version=os.environ.get("HOMES_VERSION", "").strip() or __version__,
         cdn_zone_id=os.environ.get("HOMES_CDN_ZONE_ID", "").strip(),
         cdn_api_token=os.environ.get("HOMES_CDN_API_TOKEN", "").strip(),
