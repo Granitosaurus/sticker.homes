@@ -14,6 +14,7 @@
   </div>
   <div class="ml-auto flex gap-2 items-center">
     <a href="/build" class="btn btn-sm btn-pop bg-base-100">🧩 Build</a>
+    {% if extract_enabled %}<a href="/extract" class="btn btn-sm btn-pop bg-base-100">✂️ Cut out</a>{% endif %}
     <div role="tablist" class="tabs tabs-box border-2 border-base-content">
       <a role="tab" href="/library" class="tab {{ 'tab-active' if scope == 'public' }}">Public</a>
       <a role="tab" href="{{ '/library?tab=mine' if user else '/auth/login?next=/library?tab=mine' }}" class="tab {{ 'tab-active' if scope == 'mine' }}">Mine</a>

@@ -13,7 +13,7 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import bluesky, db, generators, mastodon, pipeline, storage
+from . import bluesky, db, extract, generators, mastodon, pipeline, storage
 from .config import settings
 
 # ----------------------------------------------------------------------- users
@@ -117,6 +117,167 @@ def usage(conn: sqlite3.Connection, user: dict) -> dict:
         "bytes": row["bytes"],
         "max_stickers": settings.user_max_stickers * factor,
         "max_bytes": settings.user_quota_mb * 1024 * 1024 * factor,
+    }
+
+
+# ------------------------------------------------------------- photo cut-outs
+#
+# Calls on the site's own Gemini key cost the site money, so they are counted per user
+# and for the whole site over a rolling 24 hours (extractions table). A call is counted
+# from the moment it starts, so parallel requests can't slip past the limit; one that
+# never got an answer from the model is taken back. Calls on the user's own key are
+# recorded (own_key = 1) but not limited here; the write rate limit still applies.
+
+EXTRACT_WINDOW = timedelta(hours=24)
+
+
+def _extractions_since(conn: sqlite3.Connection, user_id: int | None) -> list[str]:
+    """Calls on the site's key in the window: one user's, or everyone's but admins'.
+
+    Admins are never limited, and their calls don't use up the site-wide allowance
+    either, so testing by an admin can't lock other people out. They are still priced.
+    """
+    since = db.iso(db.now() - EXTRACT_WINDOW)
+    sql = "SELECT e.created_at FROM extractions e WHERE e.own_key = 0 AND e.created_at > ?"
+    args: tuple = (since,)
+    if user_id is not None:
+        sql += " AND e.user_id = ?"
+        args = (since, user_id)
+    else:
+        sql += (
+            " AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = e.user_id"
+            " AND u.is_admin = 1 AND u.banned = 0)"
+        )
+    return [r["created_at"] for r in conn.execute(sql + " ORDER BY e.created_at", args)]
+
+
+def _frees_up(times: list[str], limit: int) -> str:
+    """When the oldest counted call leaves the window, as 'about N hours'."""
+    oldest = db.parse_iso(times[len(times) - limit]) if len(times) >= limit > 0 else None
+    if oldest is None:
+        return "later"
+    hours = max(1, round((oldest + EXTRACT_WINDOW - db.now()).total_seconds() / 3600))
+    return f"in about {hours} hour{'s' * (hours != 1)}"
+
+
+def extract_allowance(conn: sqlite3.Connection, user: dict) -> dict:
+    """How many cut-outs this user has left on the site's key (None: no limit)."""
+    if not settings.gemini_api_key:
+        return {"site_key": False, "left": 0, "limit": 0}
+    if is_admin(user):
+        return {"site_key": True, "left": None, "limit": None}
+    mine = len(_extractions_since(conn, user["id"]))
+    site = len(_extractions_since(conn, None))
+    left = max(0, min(settings.extract_per_day - mine, settings.extract_site_per_day - site))
+    return {"site_key": True, "left": left, "limit": settings.extract_per_day}
+
+
+def start_extraction(conn: sqlite3.Connection, user: dict, own_key: bool) -> int:
+    """Count a cut-out before calling the model; raises InputError past the limits."""
+    if not own_key:
+        if not settings.gemini_api_key:
+            raise InputError("Cut-outs need your own Gemini API key here.")
+        if not is_admin(user):
+            mine = _extractions_since(conn, user["id"])
+            if len(mine) >= settings.extract_per_day:
+                raise InputError(
+                    f"You've used your {settings.extract_per_day} free cut-outs for the last "
+                    f"24 hours. The next one frees up "
+                    f"{_frees_up(mine, settings.extract_per_day)}, or add your own Gemini key."
+                )
+            site = _extractions_since(conn, None)
+            if len(site) >= settings.extract_site_per_day:
+                raise InputError(
+                    "The site's free cut-outs are used up for now. Try again "
+                    f"{_frees_up(site, settings.extract_site_per_day)}, or add your own Gemini key."
+                )
+    cur = conn.execute(
+        "INSERT INTO extractions (user_id, own_key, created_at) VALUES (?, ?, ?)",
+        (user["id"], int(own_key), db.iso(db.now())),
+    )
+    return cur.lastrowid
+
+
+def finish_extraction(
+    conn: sqlite3.Connection,
+    extraction_id: int,
+    status: str,
+    usage: extract.Usage | None = None,
+) -> None:
+    """`done` or `empty` (the model answered: it counts, and is priced), `refund` (no
+    answer: it doesn't count and cost nothing)."""
+    if status == "refund":
+        conn.execute("DELETE FROM extractions WHERE id = ?", (extraction_id,))
+        return
+    size = extract.requested_size() or "1K"
+    cost, guessed = extract.estimate_cost(usage, size)
+    conn.execute(
+        "UPDATE extractions SET status = ?, model = ?, image_size = ?, input_tokens = ?,"
+        " output_tokens = ?, thought_tokens = ?, cost_usd = ?, cost_estimated = ?"
+        " WHERE id = ?",
+        (
+            status,
+            settings.gemini_model,
+            size,
+            usage.input if usage else None,
+            usage.output if usage else None,
+            usage.thought if usage else None,
+            cost,
+            int(guessed),
+            extraction_id,
+        ),
+    )
+
+
+def extract_costs(conn: sqlite3.Connection, top: int = 10) -> dict:
+    """Cut-out spending on the site's key, for the admin dashboard (UTC days and months).
+
+    Calls made with a user's own key cost the site nothing: they're only counted.
+    """
+    now = db.now()
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    month = day.replace(day=1)
+    periods = [
+        ("today", "Today", db.iso(day)),
+        ("week", "Last 7 days", db.iso(now - timedelta(days=7))),
+        ("month", "This month", db.iso(month)),
+        ("all", "All time", ""),
+    ]
+    totals = []
+    for key, label, since in periods:
+        row = conn.execute(
+            "SELECT COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost,"
+            " COALESCE(SUM(cost_estimated), 0) AS guessed"
+            " FROM extractions WHERE own_key = 0 AND status != 'running' AND created_at >= ?",
+            (since,),
+        ).fetchone()
+        totals.append(
+            {
+                "key": key,
+                "label": label,
+                "calls": row["calls"],
+                "cost": row["cost"],
+                "guessed": row["guessed"],
+            }
+        )
+    users = conn.execute(
+        "SELECT COALESCE(u.acct, '(deleted)') AS acct, COUNT(*) AS calls,"
+        " COALESCE(SUM(e.cost_usd), 0) AS cost FROM extractions e"
+        " LEFT JOIN users u ON u.id = e.user_id"
+        " WHERE e.own_key = 0 AND e.status != 'running' AND e.created_at >= ?"
+        " GROUP BY e.user_id ORDER BY cost DESC, calls DESC LIMIT ?",
+        (db.iso(month), top),
+    ).fetchall()
+    own = conn.execute(
+        "SELECT COUNT(*) AS n FROM extractions WHERE own_key = 1 AND created_at >= ?",
+        (db.iso(month),),
+    ).fetchone()["n"]
+    return {
+        "totals": totals,
+        "users": [dict(r) for r in users],
+        "own_key_calls": own,
+        "per_call": extract.estimate_cost(None, extract.requested_size() or "1K")[0],
+        "image_size": extract.requested_size() or "1K",
     }
 
 

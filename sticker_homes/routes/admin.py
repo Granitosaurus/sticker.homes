@@ -16,6 +16,7 @@ from litestar.params import Body, FromPath, FromQuery
 from litestar.response import Redirect, Template
 
 from .. import db, services
+from ..config import settings
 from ..web import flash, render, require_admin
 
 Form = Annotated[dict[str, str], Body(media_type=RequestEncodingType.URL_ENCODED)]
@@ -32,6 +33,7 @@ def dashboard(
         covers = services.cover_items(conn, [h["id"] for h in listings])
         claim_rows = services.list_claims(conn, None if claims == "all" else claims)
         stats = services.stats(conn)
+        cutouts = services.extract_costs(conn) if settings.gemini_api_key else None
     return render(
         request,
         "admin.html.jinja",
@@ -43,6 +45,7 @@ def dashboard(
         claims=claim_rows,
         claims_filter=claims,
         stats=stats,
+        cutouts=cutouts,
         licenses=services.LICENSES,
     )
 

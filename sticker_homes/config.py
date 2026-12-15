@@ -54,6 +54,26 @@ class Settings:
     cdn_zone_id: str = ""
     cdn_api_token: str = ""
     cdn_edge_ttl: int = IMAGE_MAX_AGE
+    # Cut-outs from photos (extract.py). The site's own Gemini key is optional: without
+    # it, only people who bring their own key can use the feature (if extract_byok).
+    gemini_api_key: str = field(default="", repr=False)
+    gemini_model: str = "gemini-nano-banana-3"
+    gemini_image_size: str = "2K"
+    # Cut-outs on the site's key: per user and for the whole site, per rolling 24 h.
+    extract_per_day: int = 5
+    extract_site_per_day: int = 50
+    extract_byok: bool = True
+    # What a cut-out on the site's key costs, in USD per 1M tokens, for the admin
+    # dashboard's estimate. Defaults: Google's published Nano Banana rates, Dec 2026
+    # (input $1.50, image output $30, text and thinking output $7.50). Change them here
+    # or with HOMES_GEMINI_PRICE_* when Google's price list changes.
+    gemini_price_input: float = 1.50
+    gemini_price_image: float = 30.00
+    gemini_price_text: float = 7.50
+
+    @property
+    def extract_enabled(self) -> bool:
+        return bool(self.gemini_api_key) or self.extract_byok
 
     @property
     def cdn_purge(self) -> bool:
@@ -106,6 +126,10 @@ def _int(name: str, default: int) -> int:
     return int(os.environ.get(name, "") or default)
 
 
+def _float(name: str, default: float) -> float:
+    return float(os.environ.get(name, "") or default)
+
+
 def _check_secret(base_url: str, secret: str) -> str:
     """A public (https) site must not run on the placeholder or a short secret key."""
     if base_url.startswith("https://") and (secret == "change-me" or len(secret) < 32):
@@ -129,7 +153,7 @@ def load_settings() -> Settings:
         user_max_stickers=_int("HOMES_USER_MAX_STICKERS", 600),
         uploads_per_hour=_int("HOMES_UPLOADS_PER_HOUR", 120),
         export_quota_mb=_int("HOMES_EXPORT_QUOTA_MB", 500),
-        min_free_gb=float(os.environ.get("HOMES_MIN_FREE_GB", "") or 2),
+        min_free_gb=_float("HOMES_MIN_FREE_GB", 2),
         render_workers=_int("HOMES_RENDER_WORKERS", 4),
         contact_email=os.environ.get("HOMES_CONTACT_EMAIL", "").strip(),
         homepage_home=os.environ.get("HOMES_HOMEPAGE_HOME", "").strip(),
@@ -138,6 +162,15 @@ def load_settings() -> Settings:
         cdn_zone_id=os.environ.get("HOMES_CDN_ZONE_ID", "").strip(),
         cdn_api_token=os.environ.get("HOMES_CDN_API_TOKEN", "").strip(),
         cdn_edge_ttl=_int("HOMES_CDN_EDGE_TTL", IMAGE_MAX_AGE),
+        gemini_api_key=os.environ.get("HOMES_GEMINI_API_KEY", "").strip(),
+        gemini_model=os.environ.get("HOMES_GEMINI_MODEL", "").strip() or "gemini-nano-banana-3",
+        gemini_image_size=os.environ.get("HOMES_GEMINI_IMAGE_SIZE", "").strip() or "2K",
+        extract_per_day=_int("HOMES_EXTRACT_PER_DAY", 5),
+        extract_site_per_day=_int("HOMES_EXTRACT_SITE_PER_DAY", 50),
+        extract_byok=_truthy(os.environ.get("HOMES_EXTRACT_BYOK", "1")),
+        gemini_price_input=_float("HOMES_GEMINI_PRICE_INPUT", 1.50),
+        gemini_price_image=_float("HOMES_GEMINI_PRICE_IMAGE", 30.00),
+        gemini_price_text=_float("HOMES_GEMINI_PRICE_TEXT", 7.50),
     )
 
 

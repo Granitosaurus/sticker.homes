@@ -315,6 +315,56 @@ Why things are the way they are. First iteration: 2026-12-06.
   option is on. Back pages aren't in the preview thumbnails (previews list front pages only).
 - Not done: a human-readable URL printed under the code, a short-edge flip option.
 
+## Cut out (`extract.py`, schema v8)
+
+- `/extract`: upload a still (photo, film frame), say in a few words what to cut out, and
+  Google's Gemini image model returns that subject on a transparent background. The
+  browser shows it; "Add to my stickers" posts it back to `/api/extract/save`, an ordinary
+  upload (`normalise` + `ingest`: quotas, dedup) that also sets the name and licence.
+  Nothing is stored before the user saves, so bad results don't clutter the library.
+- Model: `gemini-nano-banana-3` (Nano Banana 3, released 2026-12-08; Gemini API paid tier
+  only, no free tier), through the Interactions API (`POST .../v1beta/interactions`) with
+  an image response format of `background: transparent`, `mime_type: image/png`,
+  `image_size` from `HOMES_GEMINI_IMAGE_SIZE`. `HOMES_GEMINI_MODEL` swaps the model. The
+  reply parser takes the last image of the model's own output (`steps` of type
+  `model_output`, `outputs`, `output_image` or generateContent's `candidates`), never the
+  input the API may echo back.
+- The photo is decoded with the upload checks (`storage.photo_for_model`) and re-encoded
+  (JPEG, or PNG if it has alpha, at most 2048 px), so EXIF/GPS never reach Google. The
+  model's PNG goes through `storage.normalise` before it reaches the browser.
+- Throttling, site key only: per user (`HOMES_EXTRACT_PER_DAY`, default 5) and site-wide
+  (`HOMES_EXTRACT_SITE_PER_DAY`, default 50) per rolling 24 h, in the `extractions` table
+  (no photo or prompt kept). A call is counted before it goes out, so parallel requests
+  can't slip past; a call the model never answered (network error, non-200) is deleted
+  again, an answer without an image still counts. Admins are never throttled: no per-user or
+  site limit, no in-flight slot, no per-IP rate limit. Their calls don't use up the
+  site-wide allowance for everyone else, but are still recorded and priced. Everyone else:
+  at most 3 calls in flight site-wide (`extract._slots`, 429 past that), and the per-IP
+  write rate limit applies to every call.
+- Bring your own key (`HOMES_EXTRACT_BYOK`, on by default): the key stays in the user's
+  browser (`localStorage` if they tick "remember", otherwise `sessionStorage`) and goes only
+  in the `x-gemini-key` header of `/api/extract`. The server uses it for that one call; it
+  is never written to the database, logged, or put in a response. Errors are our own
+  messages, never the upstream body. Calls on an own key are recorded (`own_key = 1`) but
+  not limited. Not stored server-side on purpose: an encrypted copy would still be
+  decryptable by whoever holds `HOMES_SECRET_KEY`, and the key is only needed while the
+  user is on the page. The CSP (`script-src 'self'`) is what keeps other scripts away from
+  `localStorage`.
+- Saved cut-outs default to "All rights reserved": the photo is often someone else's (a
+  film still), and that licence can't be submitted to the public library. The user can
+  pick another when they own the photo.
+- Costs: every answered call keeps the model, image size and the token usage the reply
+  reported (`usage.total_input_tokens` / `total_output_tokens` / `total_thought_tokens`, or
+  generateContent's `usageMetadata`) and a USD estimate at `HOMES_GEMINI_PRICE_*`. Output
+  tokens are priced as image output, thinking as text. A reply without usage is priced
+  from the size (`extract.IMAGE_TOKENS`: 1120 / 1680 / 3780 tokens for 1K / 2K / 4K) and
+  flagged. The admin dashboard (`services.extract_costs`) shows site-key spending today,
+  over 7 days, this month and all time (UTC), the month's top users, and how many calls
+  ran on people's own keys (not on the site's bill). Prices are Google's Dec 2026 rates for
+  Nano Banana (1K $0.034, 2K about $0.05); Google's billing stays the real bill.
+- Not done: picking a region by tapping or drawing on the photo (the model supports it),
+  layer decomposition (several cut-outs at once), and a per-user setting for an own key.
+
 ## Operator traffic stats
 
 - `webstats.py` (same module as giveaway.quest): an ASGI wrapper around `app.asgi_handler`
