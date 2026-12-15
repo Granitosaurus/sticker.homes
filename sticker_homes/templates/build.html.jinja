@@ -1,16 +1,16 @@
 {% extends "base.html.jinja" %}
-{% block title %}{{ gen.name }} generator · {{ site_name }}{% endblock %}
+{% block title %}Build a {{ gen.name }} sticker · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="mx-auto max-w-6xl" data-generator="{{ gen.id }}" data-src="/static/generators/{{ gen.id }}.json?v={{ version }}" data-signed-in="{{ 'yes' if user else 'no' }}">
+<div class="mx-auto max-w-6xl" data-builder="{{ gen.id }}" data-src="/static/generators/{{ gen.id }}.json?v={{ version }}" data-signed-in="{{ 'yes' if user else 'no' }}">
   <div class="flex flex-wrap items-end gap-3 mb-5">
     <div>
       <h1 class="font-display text-4xl">{{ gen.name }}</h1>
       <p class="text-base-content/70 mt-1">{{ gen.blurb }}</p>
     </div>
-    <a href="/generate" class="ml-auto text-sm underline">All generators</a>
+    <a href="/build" class="ml-auto text-sm underline">All sticker sets</a>
   </div>
 
-  <noscript><div role="alert" class="alert alert-warning mb-4">The generator needs JavaScript to show its live preview.</div></noscript>
+  <noscript><div role="alert" class="alert alert-warning mb-4">The builder needs JavaScript to show its live preview.</div></noscript>
 
   <div class="grid lg:grid-cols-[minmax(0,22rem)_1fr] gap-5 items-start">
     <section class="panel p-4 lg:sticky lg:top-20 space-y-3">
@@ -41,4 +41,4 @@
   </div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/generate.js?v={{ version }}"></script>{% endblock %}
+{% block scripts %}<script src="/static/build.js?v={{ version }}"></script>{% endblock %}

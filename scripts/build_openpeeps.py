@@ -20,13 +20,17 @@ from pathlib import Path
 import genlib
 
 FULL = (850, 1200)  # react-peeps' canvas (it also holds sitting and standing poses)
-# key, label, source dir, group transform (from react-peeps' head/index.tsx), colourable
+# key, label, source dir, group transform (from react-peeps' head/index.tsx), extra settings
+#
+# Open Peeps has a single "paper" colour. The outfit's paper is its fabric *and* the
+# neck and hands, and the hair's paper is the face (and grey hair or a hat), so both
+# layers must share one colour or the face and neck come out different colours.
 LAYERS = [
-    ("body", "Outfit", "pose/bust", ""),
-    ("hair", "Hair", "hair", "translate(225 0)"),
-    ("face", "Face", "face", "translate(384 186)"),
-    ("facial_hair", "Facial hair", "facialHair", "translate(348 338)"),
-    ("accessory", "Accessory", "accessories", "translate(272 241)"),
+    ("body", "Outfit", "pose/bust", "", {"fill_label": "Skin and outfit"}),
+    ("hair", "Hair", "hair", "translate(225 0)", {"color_from": "body"}),
+    ("face", "Face", "face", "translate(384 186)", {}),
+    ("facial_hair", "Facial hair", "facialHair", "translate(348 338)", {"chance": 0.4}),
+    ("accessory", "Accessory", "accessories", "translate(272 241)", {"chance": 0.4}),
 ]
 
 
@@ -49,7 +53,7 @@ def convert(tsx: str) -> str | None:
 def main(root: Path) -> None:
     src = root / "src/peeps"
     layers, all_boxes = [], []
-    for key, label, d, transform in LAYERS:
+    for key, label, d, transform, extra in LAYERS:
         options = []
         for f in sorted((src / d).glob("*.tsx")):
             if f.stem in ("index", "z_options"):
@@ -65,10 +69,12 @@ def main(root: Path) -> None:
                 "key": key,
                 "label": label,
                 "transform": transform,
-                "chance": 0.4 if key in ("facial_hair", "accessory") else 1,
-                "fill": any("{{FILL}}" in o["svg"] for o in options),
+                "chance": 1,
+                # a layer that borrows another's colour has no colour picker of its own
+                "fill": "color_from" not in extra and any("{{FILL}}" in o["svg"] for o in options),
                 "box": genlib.union([genlib.clip(o["box"], FULL) for o in options]),
                 "options": options,
+                **extra,
             }
         )
         print(f"{key}: {len(options)} parts, fill={layers[-1]['fill']}")
@@ -82,7 +88,7 @@ def main(root: Path) -> None:
         "source": "https://www.openpeeps.com/",
         "license": "cc0",
         "tags": "people peep character",
-        # default framing; parts that overflow it widen it (see compose in generate.js)
+        # default framing; parts that overflow it widen it (see compose in build.js)
         "view": genlib.default_view(all_boxes, FULL),
         "layers": layers,
     }

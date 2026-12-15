@@ -1,8 +1,8 @@
 """Combination generators: sticker art assembled from interchangeable parts.
 
 A generator is a JSON file in static/generators/ (built by scripts/). The same
-file drives the in-browser preview (static/generate.js) and the PNG saved here,
-so keep `compose_svg` in step with `compose` in generate.js.
+file drives the in-browser preview (static/build.js) and the PNG saved here,
+so keep `compose_svg` in step with `compose` in build.js.
 
 The client only ever sends *choices* (part ids and colours). The server checks
 them against the registry and renders the SVG itself, so no user-supplied
@@ -28,8 +28,6 @@ LICENSE_URLS = {
     "cc0": "https://creativecommons.org/publicdomain/zero/1.0/",
     "cc-by": "https://creativecommons.org/licenses/by/4.0/",
 }
-# classes parts may use in place of style attributes (the browser's copy is in app.css)
-STYLE = "<style>.blend-difference{mix-blend-mode:difference}</style>"
 RENDER_WIDTH = 1600  # px across the full view; the result is trimmed afterwards
 _slots = threading.BoundedSemaphore(2)
 
@@ -52,7 +50,7 @@ def get(gen_id: str) -> dict | None:
 
 
 def available() -> list[dict]:
-    """Summaries of every installed generator, for the Generate page."""
+    """Summaries of every installed generator, for the Build page."""
     out = []
     for p in sorted(DIR.glob("*.json")):
         if g := get(p.stem):
@@ -63,7 +61,7 @@ def available() -> list[dict]:
 def clean_selection(gen: dict, data: object) -> dict:
     """Validate `{parts, colors, stroke, mirror}` from a client against the registry."""
     if not isinstance(data, dict):
-        raise GeneratorError("Nothing to generate.")
+        raise GeneratorError("Nothing to build.")
     parts_in = data.get("parts") if isinstance(data.get("parts"), dict) else {}
     colors_in = data.get("colors") if isinstance(data.get("colors"), dict) else {}
     parts: dict[str, str | None] = {}
@@ -124,6 +122,22 @@ def _fragment(layer: dict, sel: dict) -> str:
     return frag.replace("{{FILL}}", colour).replace("{{STROKE}}", sel["stroke"])
 
 
+def fit_print(frag: str, box: list[int], slot: list[int] | None) -> str:
+    """Shrink a print into the strip of shirt an open jacket leaves (keep in step with fitPrint).
+
+    The print keeps its own height on the shirt and is centred across the strip.
+    """
+    if not slot:
+        return frag
+    bx, by, bw, bh = box
+    sx, sy, sw, sh = slot
+    k = min(1, sw / bw, sh / bh)
+    cx = sx + sw / 2
+    cy = min(max(by + bh / 2, sy + k * bh / 2), sy + sh - k * bh / 2)
+    tx, ty = cx - k * (bx + bw / 2), cy - k * (by + bh / 2)
+    return f'<g transform="translate({tx:.2f} {ty:.2f}) scale({k:.4f})">{frag}</g>'
+
+
 def compose_svg(gen: dict, sel: dict) -> str:
     x, y, w, h = view_for(gen, sel)
     slots = [layer for layer in gen["layers"] if "into" in layer]
@@ -131,15 +145,21 @@ def compose_svg(gen: dict, sel: dict) -> str:
     for layer in gen["layers"]:
         if "into" in layer or not (frag := _fragment(layer, sel)):
             continue
+        host = layer["by_id"][sel["parts"][layer["key"]]]
         for slot in slots:
-            if slot["into"] == layer["key"]:
-                frag = frag.replace("{{" + slot["key"] + "}}", _fragment(slot, sel))
+            if slot["into"] != layer["key"]:
+                continue
+            inner = _fragment(slot, sel)
+            if inner:
+                box = slot["by_id"][sel["parts"][slot["key"]]]["box"]
+                inner = fit_print(inner, box, host.get("slot"))
+            frag = frag.replace("{{" + slot["key"] + "}}", inner)
         t = layer["transform"]
         groups.append(f'<g transform="{t}">{frag}</g>' if t else frag)
     body = "".join(groups)
     if sel["mirror"]:
         body = f'<g transform="translate({2 * x + w} 0) scale(-1 1)">{body}</g>'
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {w} {h}">{STYLE}{body}</svg>'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {w} {h}">{body}</svg>'
 
 
 def render_png(gen: dict, sel: dict, title: str = "") -> bytes:

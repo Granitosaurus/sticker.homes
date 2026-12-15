@@ -423,12 +423,12 @@ def upload(user: NamedDependency[dict | None], data: Multipart) -> Response:
 
 
 @post(
-    "/api/generate/{gen_id:str}",
+    "/api/build/{gen_id:str}",
     sync_to_thread=True,
     guards=[require_login],
     middleware=write_rate_limit,
 )
-def generate(
+def build(
     user: NamedDependency[dict | None],
     gen_id: FromPath[str],
     data: Annotated[dict[str, Any], Body()],
@@ -523,7 +523,7 @@ router = Router(
         home_unlike,
         sticker_like,
         sticker_unlike,
-        generate,
+        build,
         home_state,
         home_stickers,
         sheet_create,

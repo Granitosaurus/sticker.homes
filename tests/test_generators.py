@@ -1,4 +1,5 @@
 import io
+import random
 
 import pytest
 import resvg_py
@@ -21,11 +22,11 @@ SEL = {
 
 
 def gen_post(client, body, gen_id="openpeeps"):
-    token = csrf(client, "/generate/openpeeps")
-    return client.post(f"/api/generate/{gen_id}", json=body, headers={"x-csrftoken": token})
+    token = csrf(client, "/build/openpeeps")
+    return client.post(f"/api/build/{gen_id}", json=body, headers={"x-csrftoken": token})
 
 
-def test_generate_saves_a_private_cc0_sticker_with_credit(client):
+def test_build_saves_a_private_cc0_sticker_with_credit(client):
     login_as(client, make_user())
     r = gen_post(client, {**SEL, "name": "Me"})
     assert r.status_code == 200, r.text
@@ -51,7 +52,7 @@ def test_flip_changes_the_picture_and_colours_apply(client):
     assert len({a, b, c}) == 3
 
 
-def test_generate_rejects_bad_input(client):
+def test_build_rejects_bad_input(client):
     login_as(client, make_user())
     bad = [
         {**SEL, "parts": {**SEL["parts"], "hair": "../../etc/passwd"}},
@@ -68,21 +69,30 @@ def test_generate_rejects_bad_input(client):
     assert gen_post(client, SEL, "nope").status_code == 400
 
 
-def test_generate_needs_login_but_page_is_public(client):
+def test_build_needs_login_but_page_is_public(client):
     logout(client)
-    assert client.get("/generate").status_code == 200
-    assert "Open Peeps" in client.get("/generate").text
-    assert client.get("/generate/openpeeps").status_code == 200
-    assert client.get("/generate/nope").status_code == 404
-    assert client.get("/generate/..%2f..%2fsecrets").status_code == 404
-    token = csrf(client, "/generate/openpeeps")
+    assert client.get("/build").status_code == 200
+    assert "Open Peeps" in client.get("/build").text
+    assert client.get("/build/openpeeps").status_code == 200
+    assert client.get("/build/nope").status_code == 404
+    assert client.get("/build/..%2f..%2fsecrets").status_code == 404
+    token = csrf(client, "/build/openpeeps")
     r = client.post(
-        "/api/generate/openpeeps",
+        "/api/build/openpeeps",
         json=SEL,
         headers={"x-csrftoken": token},
         follow_redirects=False,
     )
     assert r.status_code in (302, 401, 403)
+
+
+def test_old_generate_links_redirect_to_build(client):
+    for old, new in [("/generate", "/build"), ("/generate/notionists", "/build/notionists")]:
+        r = client.get(old, follow_redirects=False)
+        assert r.status_code == 301 and r.headers["location"] == new
+    page = client.get("/build/openpeeps").text
+    assert "/static/build.js" in page and "Generate" not in page
+    assert "/build" in client.get("/library").text
 
 
 @pytest.mark.parametrize("gen_id", ["openpeeps", "notionists"])
@@ -140,3 +150,62 @@ def test_parts_that_overflow_the_canvas_are_not_cropped():
     # and a pose that fits keeps the default view
     ok = generators.clean_selection(gen, {"parts": {**parts, "body": "Hoodie"}})
     assert generators.view_for(gen, ok) == gen["view"]
+
+
+def test_open_peeps_skin_is_one_colour():
+    # Open Peeps has one "paper" colour: the outfit paints neck and hands, the hair
+    # part paints the face. Both must share the outfit colour or the skin splits.
+    gen = generators.get("openpeeps")
+    hair = gen["layers"][1]
+    assert hair["key"] == "hair" and hair["color_from"] == "body" and not hair["fill"]
+    sel = generators.clean_selection(
+        gen, {**SEL, "colors": {"body": "#123456", "hair": "#ABCDEF", "facial_hair": "#2B2B2B"}}
+    )
+    svg = generators.compose_svg(gen, sel)
+    assert "#ABCDEF" not in svg and svg.count("#123456") >= 2
+
+
+def test_notionists_prints_contrast_and_fit_their_outfit():
+    gen = generators.get("notionists")
+    clothes = gen["layers"][1]
+    prints = next(layer for layer in gen["layers"] if layer.get("into") == "clothes")
+    for o in clothes["options"]:
+        assert "mix-blend" not in o["svg"] and "style=" not in o["svg"], o["id"]
+        if "{{graphic}}" not in o["svg"]:
+            continue
+        # prints are drawn in currentColor; the outfit sets the colour that stands
+        # out on its own fabric (line colour on light shirts, outfit colour on dark)
+        assert '<g color="{{STROKE}}">{{graphic}}' in o["svg"] or (
+            '<g color="{{FILL}}">{{graphic}}' in o["svg"]
+        ), o["id"]
+        for g in prints["options"]:
+            assert "currentColor" in g["svg"] and "#FFFFFF" not in g["svg"].upper(), g["id"]
+            slot = o.get("slot")
+            if slot is None:
+                continue
+            frag = generators.fit_print(g["svg"], g["box"], slot)
+            k = float(frag.split("scale(")[1].split(")")[0])
+            x, y, w, h = g["box"]
+            # the shrunk print stays inside the visible strip of shirt
+            assert w * k <= slot[2] + 0.5 and h * k <= slot[3] + 0.5, (o["id"], g["id"])
+            tx, ty = map(float, frag.split("translate(")[1].split(")")[0].split())
+            assert tx + x * k >= slot[0] - 0.5 and tx + (x + w) * k <= slot[0] + slot[2] + 0.5
+
+
+@pytest.mark.parametrize("gen_id", ["openpeeps", "notionists"])
+def test_random_builds_are_not_cropped(gen_id):
+    # like the Randomise button; the full check is scripts/build_check.py
+    gen = generators.get(gen_id)
+    rng = random.Random(gen_id)
+    for _ in range(4):
+        parts = {
+            layer["key"]: rng.choice(layer["options"])["id"]
+            if rng.random() < layer.get("chance", 1)
+            else None
+            for layer in gen["layers"]
+        }
+        colors = {layer["key"]: "#E4572E" for layer in gen["layers"] if layer["fill"]}
+        sel = generators.clean_selection(gen, {"parts": parts, "colors": colors})
+        im = Image.open(io.BytesIO(generators.render_png(gen, sel)))
+        x0, y0, x1, y1 = im.getchannel("A").getbbox()
+        assert x0 > 0 and y0 > 0 and x1 < im.width and y1 < im.height, parts

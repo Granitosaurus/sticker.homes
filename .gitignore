@@ -11,3 +11,6 @@ sticker_homes/static/app.css
 result
 .direnv
 scripts/fetch_*.py
+
+# scripts/build_check.py output
+build-check/

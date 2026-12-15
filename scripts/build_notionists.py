@@ -8,11 +8,14 @@ Notionists by Zoish (https://heyzoish.gumroad.com/l/notionists) is CC0. DiceBear
 describes it as an element tree with two named colours: "ink" becomes {{STROKE}}
 and "paper" {{FILL}}.
 
-Two things need translating:
-- Some outfits hold a printed graphic. It's its own layer ("into": "clothes"),
-  substituted for the {{graphic}} placeholder inside the chosen outfit.
-- The site's CSP forbids style attributes, so mix-blend-mode becomes a class
-  (assets/app.css in the browser, a <style> element in generators.py).
+Some outfits hold a printed graphic. It's its own layer ("into": "clothes"),
+substituted for the {{graphic}} placeholder inside the chosen outfit. DiceBear
+draws prints white and inverts them onto the shirt with mix-blend-mode, which
+turns them a clashing colour on a coloured outfit. Instead each print is drawn in
+`currentColor`, and each outfit sets that to whichever of its two colours
+contrasts with the shirt under the print. Outfits with an open jacket only show a
+narrow strip of shirt, so they also record that strip ("slot") and the print is
+shrunk to fit it (see compose_svg in generators.py).
 """
 
 from __future__ import annotations
@@ -43,7 +46,10 @@ LAYERS = [
 # layers whose "paper" areas the user can colour; elsewhere it stays white
 COLOURABLE = {"head", "clothes", "hair", "beard", "glasses"}
 COLOURS = {"ink": "{{STROKE}}", "paper": "{{FILL}}"}
-STYLES = {"mix-blend-mode:difference": "blend-difference", "mask-type:alpha": None}
+# the site's CSP forbids style attributes; neither of these needs translating
+STYLES = {"mix-blend-mode:difference", "mask-type:alpha"}
+PRINT_AT = (424, 306)  # where every outfit places its print (DiceBear's translate)
+SLOT_MARGIN = 6  # keep a fitted print this far inside the visible shirt
 
 
 def label(variant: str) -> str:
@@ -52,42 +58,66 @@ def label(variant: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", variant).title()
 
 
-def hoist_blend(el: dict) -> dict:
-    """Move a blend mode from inside a masked group onto the group itself.
-
-    A mask isolates its group, so a blend mode inside it has nothing to blend
-    with: prints came out white on white under the open jackets.
-    """
-    if "mask" not in el.get("attributes", {}) or el["name"] != "g":
-        return el
-    (child,) = el["children"]
-    attrs = dict(child["attributes"])
-    style = attrs.pop("style")
-    return {
-        **el,
-        "attributes": {**el["attributes"], "style": style},
-        "children": [{**child, "attributes": attrs}],
-    }
-
-
-def to_svg(el: dict) -> str:
+def to_svg(el: dict, colours: dict = COLOURS) -> str:
     if el["type"] == "component":
         assert el["name"] == "clothesGraphic", el["name"]
         return "{{graphic}}"
     attrs = []
     for k, v in el.get("attributes", {}).items():
         if k == "style":
-            # masks here are plain white shapes, where alpha and luminance masking agree
-            if cls := STYLES[v]:
-                attrs.append(f'class="{cls}"')
+            # masks here are plain white shapes, where alpha and luminance masking
+            # agree; the blend mode is replaced by picking the print colour (above)
+            assert v in STYLES, v
             continue
         if isinstance(v, dict):
             assert v["type"] == "color"
-            v = COLOURS[v["name"]]
+            v = colours[v["name"]]
         attrs.append(f"{k}={quoteattr(v)}")
     head = " ".join([el["name"], *attrs])
-    inner = "".join(to_svg(c) for c in el.get("children", []))
+    inner = "".join(to_svg(c, colours) for c in el.get("children", []))
     return f"<{head}>{inner}</{el['name']}>" if inner else f"<{head}/>"
+
+
+def print_frag(v: dict, root_fill: str) -> str:
+    frag = "".join(to_svg(e, {"paper": "currentColor"}) for e in v["elements"])
+    return f'<g fill="{root_fill}">{frag}</g>'
+
+
+def place_print(host: str, art: tuple[int, int], content: list[int]) -> tuple[str, list | None]:
+    """Which colour a print takes on this outfit, and the strip of shirt it must fit in.
+
+    `content` is the union of the prints' drawn boxes, in print coordinates. Returns
+    the outfit's svg with the print slot wrapped to set its colour, and the slot box
+    in print coordinates when the outfit shows less shirt than the print is wide.
+    """
+    px, py = PRINT_AT
+    plain = host.replace("{{graphic}}", "")
+    probe = host.replace("{{graphic}}", f'<rect width="{art[0]}" height="{art[1]}" fill="#F0F"/>')
+    window = (0, 0, px + art[0] + 50, py + art[1] + 50)
+    base = genlib.render(plain, window).convert("RGB")
+    seen = genlib.render(probe, window).convert("RGB")
+    cx, cy = px + art[0] // 2, py + art[1] // 2
+    shirt = base.getpixel((cx, cy))
+    assert shirt in ((255, 255, 255), (0, 0, 0)), shirt
+    colour = "{{STROKE}}" if shirt == (255, 255, 255) else "{{FILL}}"
+    wrapped = host.replace("{{graphic}}", f'<g color="{colour}">{{{{graphic}}}}</g>')
+
+    def shows(x: int, y: int) -> bool:  # the print is visible here, over plain shirt
+        return seen.getpixel((x, y)) == (255, 0, 255) and base.getpixel((x, y)) == shirt
+
+    left, right = px, px + art[0]
+    for y in range(py + content[1], py + content[1] + content[3]):
+        assert shows(cx, y), "the print's centre isn't on the shirt"
+        x0 = x1 = cx
+        while x0 > px and shows(x0 - 1, y):
+            x0 -= 1
+        while x1 < px + art[0] - 1 and shows(x1 + 1, y):
+            x1 += 1
+        left, right = max(left, x0), min(right, x1 + 1)
+    if left <= px + content[0] and right >= px + content[0] + content[2]:
+        return wrapped, None  # the prints already fit
+    m = SLOT_MARGIN
+    return wrapped, [left - px + m, content[1], right - left - 2 * m, content[3]]
 
 
 def main(source: Path) -> None:
@@ -97,21 +127,34 @@ def main(source: Path) -> None:
     placed = {e["name"]: e["attributes"]["transform"] for e in src["canvas"]["elements"]}
     root_fill = src["attributes"]["fill"]
     layers, all_boxes = [], []
+    prints = src["components"]["clothesGraphic"]
+    art = (prints["width"], prints["height"])
+    print_boxes = {
+        k: genlib.measure(print_frag(v, root_fill), "", art) for k, v in prints["variants"].items()
+    }
+    print_area = genlib.union(list(print_boxes.values()))
     for key, component, name, extra in LAYERS:
         transform = placed.get(component, "")
         options = []
         for variant, v in src["components"][component]["variants"].items():
-            frag = "".join(to_svg(hoist_blend(e)) for e in v["elements"])
-            frag = f'<g fill="{root_fill}">{frag}</g>'
+            if "into" in extra:
+                frag = print_frag(v, root_fill)
+            else:
+                frag = "".join(to_svg(e) for e in v["elements"])
+                frag = f'<g fill="{root_fill}">{frag}</g>'
             if key not in COLOURABLE and "color_from" not in extra:
                 frag = frag.replace("{{FILL}}", "#FFFFFF")
+            slot = None
+            if "{{graphic}}" in frag:
+                frag, slot = place_print(frag, art, print_area)
             option = {"id": variant, "label": label(variant), "svg": frag}
             if "into" not in extra:  # a slot layer has no position of its own
                 option["box"] = genlib.measure(frag.replace("{{graphic}}", ""), transform, canvas)
                 all_boxes.append(option["box"])
-            else:
-                size = src["components"][component]
-                option["box"] = [0, 0, size["width"], size["height"]]
+            else:  # where it's drawn, in its own coordinates; see place_print
+                option["box"] = print_boxes[variant]
+            if slot:
+                option["slot"] = slot
             options.append(option)
         boxes = [o["box"] for o in options]
         if "into" not in extra:

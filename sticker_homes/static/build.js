@@ -1,8 +1,8 @@
-// Combination generator: pick one part per layer, see it live, save it as a sticker.
+// Sticker builder: pick one part per layer, see it live, save it as a sticker.
 // The saved PNG is rendered by the server from the same JSON (generators.py), so
 // keep `compose` in step with `compose_svg` there.
 (() => {
-  const root = document.querySelector("[data-generator]");
+  const root = document.querySelector("[data-builder]");
   if (!root) return;
   const CSRF = document.querySelector('meta[name="csrf-token"]')?.content || "";
   const $ = sel => root.querySelector(sel);
@@ -39,6 +39,20 @@
     return [x0, y0, x1 - x0, y1 - y0];
   }
 
+  const option = L => L.options.find(o => o.id === sel.parts[L.key]);
+
+  // Shrink a print into the strip of shirt an open jacket leaves.
+  // Keep in step with generators.fit_print.
+  function fitPrint(frag, box, slot) {
+    if (!slot) return frag;
+    const [bx, by, bw, bh] = box, [sx, sy, sw, sh] = slot;
+    const k = Math.min(1, sw / bw, sh / bh);
+    const cx = sx + sw / 2;
+    const cy = Math.min(Math.max(by + bh / 2, sy + k * bh / 2), sy + sh - k * bh / 2);
+    const tx = cx - k * (bx + bw / 2), ty = cy - k * (by + bh / 2);
+    return `<g transform="translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${k.toFixed(4)})">${frag}</g>`;
+  }
+
   function compose(view) {
     const [x, , w] = view;
     let body = "";
@@ -46,7 +60,10 @@
       let frag = L.into ? "" : fragment(L);
       if (!frag) continue;
       for (const S of gen.layers) {
-        if (S.into === L.key) frag = frag.replaceAll(`{{${S.key}}}`, fragment(S));
+        if (S.into !== L.key) continue;
+        let inner = fragment(S);
+        if (inner) inner = fitPrint(inner, option(S).box, option(L).slot);
+        frag = frag.replaceAll(`{{${S.key}}}`, inner);
       }
       body += L.transform ? `<g transform="${L.transform}">${frag}</g>` : frag;
     }
@@ -69,9 +86,9 @@
     s.setAttribute("viewBox", `${x - pad} ${y - pad} ${w + 2 * pad} ${h + 2 * pad}`);
     s.setAttribute("class", "w-full h-16");
     s.setAttribute("aria-hidden", "true");
-    // a print is drawn white and inverted onto the outfit, so show it in line colour here
-    const colour = L.into ? sel.stroke : sel.colors[L.color_from || L.key];
-    let frag = o ? paint(L.into ? o.svg.replaceAll("#FFFFFF", "{{STROKE}}") : o.svg, colour) : "";
+    // a print takes its colour from the outfit it's on, so show it in line colour here
+    if (L.into) s.setAttribute("color", sel.stroke);
+    let frag = o ? paint(o.svg, sel.colors[L.color_from || L.key]) : "";
     frag = frag.replace(/\{\{[a-z_]+\}\}/g, ""); // empty slots
     s.innerHTML = L.transform ? `<g transform="${L.transform}">${frag}</g>` : frag;
     return s;
@@ -172,7 +189,7 @@
     btn.disabled = true;
     say("Saving…");
     try {
-      const r = await fetch(`/api/generate/${gen.id}`, {
+      const r = await fetch(`/api/build/${gen.id}`, {
         method: "POST",
         headers: {"x-csrftoken": CSRF, "Content-Type": "application/json"},
         credentials: "same-origin",
@@ -201,5 +218,5 @@
       randomise();
       render();
     })
-    .catch(() => say("Couldn't load the generator."));
+    .catch(() => say("Couldn't load this sticker set."));
 })();

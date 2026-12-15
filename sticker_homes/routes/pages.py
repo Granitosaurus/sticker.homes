@@ -146,26 +146,37 @@ def library_page(
     )
 
 
-@get("/generate", sync_to_thread=True)
-def generate_index(request: Request, user: NamedDependency[dict | None]) -> Template:
+@get("/build", sync_to_thread=True)
+def build_index(request: Request, user: NamedDependency[dict | None]) -> Template:
     return render(
         request,
-        "generate_index.html.jinja",
+        "build_index.html.jinja",
         user=user,
         generators=generators.available(),
         licenses=services.LICENSES,
     )
 
 
-@get("/generate/{gen_id:str}", sync_to_thread=True)
-def generate_page(
+@get("/build/{gen_id:str}", sync_to_thread=True)
+def build_page(
     request: Request, user: NamedDependency[dict | None], gen_id: FromPath[str]
 ) -> Template:
     gen = generators.get(gen_id)
     if gen is None:
         raise NotFoundException()
     meta = {k: gen[k] for k in ("id", "name", "blurb", "credit", "source", "license")}
-    return render(request, "generate.html.jinja", user=user, gen=meta, licenses=services.LICENSES)
+    return render(request, "build.html.jinja", user=user, gen=meta, licenses=services.LICENSES)
+
+
+# The builder used to be called Generate; keep old links and bookmarks working.
+@get("/generate", sync_to_thread=False)
+def generate_redirect() -> Redirect:
+    return Redirect("/build", status_code=301)
+
+
+@get("/generate/{gen_id:str}", sync_to_thread=False)
+def generate_page_redirect(gen_id: FromPath[str]) -> Redirect:
+    return Redirect(f"/build/{gen_id}", status_code=301)
 
 
 def _files_from(data: dict[str, Any]) -> list[UploadFile]:
@@ -501,8 +512,10 @@ router = Router(
         open_houses,
         library_page,
         sticker_link,
-        generate_index,
-        generate_page,
+        build_index,
+        build_page,
+        generate_redirect,
+        generate_page_redirect,
         upload,
         sticker_edit,
         sticker_submit,
