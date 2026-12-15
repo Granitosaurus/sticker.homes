@@ -9,8 +9,12 @@ services:
       HOMES_VERSION: ${HOMES_VERSION:-}
       # Only cloudflared, on the network below, may set X-Forwarded-For.
       HOMES_TRUSTED_PROXIES: 10.89.11.0/24
+      # Operator traffic stats (sticker_homes/webstats.py): a drop directory outside
+      # $HOME that the host's read-only roost-agent can read.
+      HOMES_STATS_DIR: /stats
     volumes:
       - ./data:/data
+      - /var/lib/roost-drop/sticker.homes:/stats
     expose:
       - "8000"
     # PDF builds fork a pool of layout workers (HOMES_RENDER_WORKERS) and big
