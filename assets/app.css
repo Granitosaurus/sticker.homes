@@ -80,7 +80,7 @@
 
 @source "../sticker_homes/templates";
 @source "../sticker_homes/static/editor.js";
-@source "../sticker_homes/static/generate.js";
+@source "../sticker_homes/static/build.js";
 
 /* ------------------------------------------------------------- base */
 
@@ -139,9 +139,6 @@ body {
 .checker {
   background: repeating-conic-gradient(rgb(0 0 0 / 0.05) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
 }
-
-/* generator parts use this instead of a style attribute (CSP); see generators.STYLE */
-.blend-difference { mix-blend-mode: difference; }
 
 .sticker-tile {
   position: relative;

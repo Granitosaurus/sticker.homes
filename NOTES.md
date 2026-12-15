@@ -185,13 +185,17 @@ Why things are the way they are. First iteration: 2026-12-06.
   a public sticker removes it from *other* users' homes (cascade). The library
   "Delete" confirm says so; consider soft-retiring public stickers instead.
 
-## Generators (combination stickers)
+## Builder (combination stickers)
+
+- Users see this as **Build** (`/build`, `/build/{id}`, `POST /api/build/{id}`); it was called
+  Generate through v0.6, and `/generate*` still 301s to `/build*`. In code a sticker set is still a
+  "generator" (`generators.py`, `static/generators/*.json`).
 
 - A generator is one JSON file in `static/generators/` (layers, each with options holding an SVG
   fragment with `{{FILL}}`/`{{STROKE}}` placeholders). It's built by `scripts/build_openpeeps.py`
   from a react-peeps checkout (the Open Peeps art is CC0; see `static/generators/NOTICE.md`).
   v1 is busts only; sitting/standing poses exist upstream but aren't extracted.
-- The same JSON drives the browser preview (`static/generate.js`, `compose`) and the saved PNG
+- The same JSON drives the browser preview (`static/build.js`, `compose`) and the saved PNG
   (`generators.compose_svg`); keep the two in step, like `apply_fx`/`fxStyle`.
 - The client sends only choices (part ids, `#rrggbb` colours, flip). `generators.clean_selection`
   validates them against the registry and the server renders with resvg (`resvg-py`, bundled wheel,
@@ -201,11 +205,26 @@ Why things are the way they are. First iteration: 2026-12-06.
 - Not stored: the selection itself, so a generated sticker can't be reopened for editing yet
   (would need a `stickers.generator` JSON column + migration).
 - A few parts overflow the 850x1200 canvas (arms, tall hair), so boxes are measured on a larger canvas
-  and the view widens to the chosen parts (`generators.view_for` / `viewFor` in generate.js).
+  and the view widens to the chosen parts (`generators.view_for` / `viewFor` in build.js).
 - Layer settings read by both composers: `required` (no "None"), `chance` (randomise), `color_from`
   (paper areas follow another layer's colour, e.g. the hand follows skin), `into` (drawn inside another
   layer at its `{{key}}` placeholder, e.g. a shirt print), `fill_label`.
-- Parts must not use `style` attributes (CSP). Use a class defined in both app.css and `generators.STYLE`.
+- Open Peeps has a single "paper" colour: the outfit's fill paints the fabric and the neck/hands, and
+  the hair part's fill paints the face. So hair has `color_from: body` and the colour row reads "Skin
+  and outfit colour"; giving hair its own colour split the skin in two (fixed after v0.6).
+- Notionists shirt prints are drawn in `currentColor`; each outfit wraps `{{graphic}}` in
+  `<g color="{{STROKE}}">` or `<g color="{{FILL}}">`, whichever stands out on that shirt (the build
+  script samples it). This replaced upstream's white print + `mix-blend-mode: difference`, which turned
+  prints the complementary colour on coloured outfits. Open-jacket outfits (05-10) mask the print to
+  the visible shirt; they carry a `slot` [x, y, w, h] and the print is shrunk to fit it
+  (`generators.fit_print` / `fitPrint`), so it isn't cut off by the jacket.
+- Parts must not use `style` attributes (CSP), and no part needs a class or blend mode any more.
+- Visual check: `uv run python scripts/build_check.py` renders seeded random builds, every print on
+  every outfit (and every part with `--sweep`) exactly as saved, flags crops at the image edge and
+  prints spilling out of their slot, and writes contact sheets + `report.md` to `build-check/`.
+  Add `--review` (and `uv run --with anthropic`) to have Claude look at each sheet for visual bugs;
+  it needs `ANTHROPIC_API_KEY` or an `ant auth login` profile and skips cleanly without one.
+  `STICKER_REVIEW_MODEL` overrides the model.
 - To add a generator: write a build script (see `scripts/genlib.py`) that emits the same JSON shape.
 
 ## Home listing (schema v6)

@@ -29,6 +29,15 @@ def measure(frag: str, transform: str, canvas: tuple[int, int]) -> list[int]:
     return [box[0] - MARGIN, box[1] - MARGIN, box[2] - box[0], box[3] - box[1]]
 
 
+def render(frag: str, window: tuple[int, int, int, int]) -> Image.Image:
+    """Draw a fragment (line colour black, paper white) at one pixel per unit."""
+    x, y, w, h = window
+    body = frag.replace("{{FILL}}", "#fff").replace("{{STROKE}}", "#000")
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {w} {h}">{body}</svg>'
+    png = resvg_py.svg_to_bytes(svg_string=svg, width=w, height=h)
+    return Image.open(io.BytesIO(bytes(png)))
+
+
 def union(boxes: list[list[int]]) -> list[int]:
     x0 = min(b[0] for b in boxes)
     y0 = min(b[1] for b in boxes)
