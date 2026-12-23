@@ -371,7 +371,8 @@ Why things are the way they are. First iteration: 2026-12-06.
   (app-level `middleware=` is per matched route and would miss 404s) counts requests per minute,
   per route template, per client IP (hourly) and distinct IPs per day, then writes `stats.json`
   every 15 s to `HOMES_STATS_DIR` (compose bind-mounts `/var/lib/roost-drop/sticker.homes`). The
-  host's roost-agent republishes it; roost keeps per-IP rows 14 days. User-Agent is only classed.
+  host's roost-agent republishes it; roost keeps per-IP rows 14 days. User-Agent is only
+  classed, plus the self-reported name for bots and tools (`bot_name`).
 - `/img/` hits served from Cloudflare's edge never reach the app, so they aren't counted.
 - On stork, once: `mkdir /var/lib/roost-drop/sticker.homes && podman unshare chown 10001:10001
   /var/lib/roost-drop/sticker.homes` (check the container uid in the Dockerfile first).
