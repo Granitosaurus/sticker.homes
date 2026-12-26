@@ -25,7 +25,7 @@ MASTODON_SCOPES = "read:accounts"
 # bounds how long a taken-down image can still show for someone who saw it.
 IMAGE_MAX_AGE = 3600
 # Shown at the top of /terms. Change it whenever the wording of the terms changes.
-TERMS_UPDATED = "15 December 2026"
+TERMS_UPDATED = "23 December 2026"
 
 
 @dataclass(slots=True)
