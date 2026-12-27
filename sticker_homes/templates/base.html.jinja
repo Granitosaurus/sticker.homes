@@ -23,6 +23,7 @@
       <nav class="flex items-center gap-1">
         <a href="/library" class="btn btn-ghost btn-sm {{ 'btn-active' if path.startswith('/library') }}">Library</a>
         <a href="/houses" class="btn btn-ghost btn-sm {{ 'btn-active' if path.startswith('/houses') }}">Open houses</a>
+        <a href="/guide" class="btn btn-ghost btn-sm hidden sm:inline-flex {{ 'btn-active' if path == '/guide' }}">Guide</a>
         {% if user %}<a href="/homes" class="btn btn-ghost btn-sm {{ 'btn-active' if path.startswith('/homes') }}">My homes</a>{% endif %}
         {% if is_admin %}<a href="/admin" class="btn btn-ghost btn-sm text-secondary">Admin</a>{% endif %}
       </nav>
@@ -77,6 +78,7 @@
       <div class="flex flex-wrap gap-x-4 gap-y-2 items-center justify-between">
         <p class="text-base-content/70">{{ site_name }} · stick it to your home printer</p>
         <p class="flex flex-wrap gap-x-3 gap-y-1">
+          <a class="link link-hover" href="/guide">Printing guide</a>
           <a class="link link-hover" href="/about">How it works</a>
           <a class="link link-hover" href="/about#rules">Content rules</a>
           <a class="link link-hover" href="/claims">Copyright &amp; reports</a>

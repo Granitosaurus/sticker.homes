@@ -51,6 +51,12 @@ def about(request: Request, user: NamedDependency[dict | None]) -> Template:
     return render(request, "about.html.jinja", user=user)
 
 
+@get("/guide", sync_to_thread=True)
+def guide(request: Request, user: NamedDependency[dict | None]) -> Template:
+    """How to print stickers at home, with 3D animations (static/guide/)."""
+    return render(request, "guide.html.jinja", user=user)
+
+
 @get("/terms", sync_to_thread=True)
 def terms(request: Request, user: NamedDependency[dict | None]) -> Template:
     return render(
@@ -532,6 +538,7 @@ router = Router(
     route_handlers=[
         index,
         about,
+        guide,
         terms,
         open_houses,
         library_page,

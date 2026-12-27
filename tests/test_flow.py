@@ -1,6 +1,7 @@
 import json
 import re
 import sqlite3
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -781,6 +782,33 @@ def test_footer_links_source_and_verifies_mastodon(client):
     page = client.get("/").text
     assert 'rel="me" href="https://mastodon.art/@stickerhomes"' in page
     assert 'href="https://github.com/Granitosaurus/sticker.homes"' in page
+
+
+def test_guide_page(client):
+    r = client.get("/guide")
+    assert r.status_code == 200
+    # Works under the CSP: nothing inline, only our own scripts.
+    assert " style=" not in r.text and "<style" not in r.text and " onclick" not in r.text
+    # Every figure has a scene, every control drives a figure, every modal button has a modal.
+    static = Path(render.__file__).parent / "static" / "guide"
+    scenes = re.search(r"return \{(hero, .*)\};", (static / "scenes.js").read_text())[1]
+    figures = set(re.findall(r'data-scene="(\w+)"', r.text))
+    assert figures and figures <= {s.split(":")[0].strip() for s in scenes.split(",")}
+    assert set(re.findall(r'data-stage="(\w+)"', r.text)) <= figures
+    assert {i for i in re.findall(r'data-open="([\w-]+)"', r.text)} <= set(
+        re.findall(r'<dialog id="([\w-]+)"', r.text)
+    )
+    anchors = re.findall(r'"#([a-z]+)", "I', (static / "scenes.js").read_text())
+    assert len(anchors) == 5 and all(f'id="{a}"' in r.text for a in anchors)
+    # The scripts and the vendored three.js they import are served.
+    for name in ("guide/guide.js", "guide/kit.js", "guide/scenes.js"):
+        assert client.get(f"/static/{name}").status_code == 200
+    vendored = re.search(r'from "\.\./(vendor/[^"]+)"', (static / "kit.js").read_text())[1]
+    assert client.get(f"/static/{vendored}").status_code == 200
+    # Findable: nav and footer, homepage, about, sitemap.
+    assert client.get("/").text.count('href="/guide"') == 3
+    assert 'href="/guide"' in client.get("/about").text
+    assert "/guide</loc>" in client.get("/sitemap.xml").text
 
 
 def test_terms_page_is_linked_from_footer_login_and_upload(client, monkeypatch):
