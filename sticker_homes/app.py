@@ -133,7 +133,12 @@ def _configure_jinja(engine: JinjaTemplateEngine) -> None:
     def mb(value: int | None) -> str:
         return f"{(value or 0) / 2**20:.1f} MB"
 
-    env.filters.update(human=human, mb=mb)
+    def snippet(value: str | None, limit: int = 200) -> str:
+        """One line of at most `limit` characters, for meta descriptions."""
+        text = " ".join((value or "").split())
+        return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0].rstrip(".,;:") + "…"
+
+    env.filters.update(human=human, mb=mb, snippet=snippet)
     env.globals.update(
         home_url=services.home_url,
         home_visibility=services.home_visibility,
@@ -236,6 +241,26 @@ def no_cookies_on_shared_cache(app: ASGIApp) -> ASGIApp:
     return middleware
 
 
+def answer_head(app: ASGIApp) -> ASGIApp:
+    """Answer HEAD like GET, minus the body: link checkers and some previews send it first,
+    and Litestar's GET handlers refuse it (405). Wraps the whole app, since the refusal
+    happens in routing, before any middleware."""
+
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] != "HEAD":
+            await app(scope, receive, send)
+            return
+
+        async def send_without_body(message: Message) -> None:
+            if message["type"] == "http.response.body":
+                message = {**message, "body": b""}
+            await send(message)
+
+        await app({**scope, "method": "GET"}, receive, send_without_body)
+
+    return wrapped
+
+
 def create_app() -> Litestar:
     return Litestar(
         route_handlers=[
@@ -246,6 +271,7 @@ def create_app() -> Litestar:
             admin.router,
             auth.router,
             meta.oauth_client_metadata,
+            meta.favicon,
             meta.robots,
             meta.sitemap,
             create_static_files_router(path="/static", directories=[HERE / "static"]),
@@ -274,4 +300,5 @@ def create_app() -> Litestar:
 
 
 app = create_app()
+app.asgi_handler = answer_head(app.asgi_handler)
 webstats.install(app, stats)  # counts everything, including 404s and 429s

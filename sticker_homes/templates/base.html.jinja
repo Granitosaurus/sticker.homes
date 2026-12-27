@@ -4,11 +4,31 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{% block title %}{{ site_name }} · sticker sheets you can print and cut{% endblock %}</title>
-  <meta name="description" content="{% block description %}Build sticker collections from your own art and a shared library, then print them as cut-ready A4 sheets.{% endblock %}" />
+  <meta name="description" content="{% block description %}Collect stickers from your own art and a shared library, then download print-ready A4 sheets that a cutting machine cuts in one go.{% endblock %}" />
   <meta name="csrf-token" content="{{ csrf_token() }}" />
-  <link rel="canonical" href="{{ base_url }}{{ path }}" />
+  {% block social %}
+  <link rel="canonical" href="{{ canonical or base_url ~ path }}" />
+  <meta property="og:site_name" content="{{ site_name }}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="en" />
+  <meta property="og:url" content="{{ share_url or canonical or base_url ~ path }}" />
+  <meta property="og:title" content="{% block og_title %}{{ self.title() }}{% endblock %}" />
+  <meta property="og:description" content="{% block og_description %}{{ self.description() }}{% endblock %}" />
+  <meta property="og:image" content="{{ base_url }}{{ card.path }}" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="{{ card.alt }}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  {% if fediverse_creator %}<meta name="fediverse:creator" content="{{ fediverse_creator }}" />{% endif %}
+  {% endblock %}
   <link rel="stylesheet" href="/static/app.css?v={{ version }}" />
+  <link rel="icon" href="/favicon.ico" sizes="32x32" />
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+  <link rel="manifest" href="/static/site.webmanifest" />
+  <meta name="theme-color" content="#fefaf1" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#1d2032" media="(prefers-color-scheme: dark)" />
   <!-- Blocking on purpose: applies a saved light/dark choice before first paint. -->
   <script src="/static/theme.js?v={{ version }}"></script>
   {% block head %}{% endblock %}

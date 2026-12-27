@@ -1,5 +1,6 @@
 {% extends "base.html.jinja" %}
 {% block title %}Cut out a sticker from a photo · {{ site_name }}{% endblock %}
+{% block description %}Upload a photo, say what to cut out, and get it back as a sticker with a transparent background.{% endblock %}
 {% block content %}
 <div class="mx-auto max-w-5xl" data-extract data-site-key="{{ 'yes' if site_key else 'no' }}" data-byok="{{ 'yes' if byok else 'no' }}">
   <div class="flex flex-wrap items-end gap-3 mb-5">

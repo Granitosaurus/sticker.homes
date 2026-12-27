@@ -1,6 +1,9 @@
 {% extends "base.html.jinja" %}
 {% from "_macros.html.jinja" import house %}
 {% block title %}@{{ owner.acct }} · {{ site_name }}{% endblock %}
+{% block description %}{{ homes | length }} sticker home{{ 's' if homes | length != 1 }} by @{{ owner.acct }} on {{ site_name }}: look around, copy one and print it.{% endblock %}
+{% block og_title %}Sticker homes by @{{ owner.acct }}{% endblock %}
+{% block head %}{% if not homes %}<meta name="robots" content="noindex" />{% endif %}{% endblock %}
 {% block content %}
 <header class="flex items-center gap-4 mb-8">
   {% if owner.avatar_url %}<img src="{{ owner.avatar_url }}" alt="" class="w-16 h-16 rounded-2xl border-2 border-base-content" />{% endif %}

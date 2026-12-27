@@ -1,5 +1,6 @@
 {% extends "base.html.jinja" %}
 {% block title %}Build a {{ gen.name }} sticker · {{ site_name }}{% endblock %}
+{% block description %}{{ gen.blurb | snippet }}{% endblock %}
 {% block content %}
 <div class="mx-auto max-w-6xl" data-builder="{{ gen.id }}" data-src="/static/generators/{{ gen.id }}.json?v={{ version }}" data-signed-in="{{ 'yes' if user else 'no' }}">
   <div class="flex flex-wrap items-end gap-3 mb-5">

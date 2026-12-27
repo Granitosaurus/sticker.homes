@@ -1,6 +1,8 @@
 {% extends "base.html.jinja" %}
 {% from "_macros.html.jinja" import sticker_tile, status_badge, sticker_like_button with context %}
 {% block title %}{{ 'My stickers' if scope == 'mine' else 'Sticker library' }} · {{ site_name }}{% endblock %}
+{% block description %}{% if shared %}{{ (shared.description or (shared.name ~ ': a free printable sticker' ~ (' by ' ~ shared.credit if shared.credit))) | snippet }}{% else %}Free stickers people shared and an admin approved, with credits and licences. Add them to your homes and print them.{% endif %}{% endblock %}
+{% block og_title %}{{ shared.name if shared else 'Sticker library' }}{% endblock %}
 {% block main_width %}{{ 'max-w-none' if scope == 'mine' else 'max-w-6xl' }}{% endblock %}
 {% block content %}
 <div class="mx-auto max-w-6xl">

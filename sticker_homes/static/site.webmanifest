@@ -1,0 +1,13 @@
+{
+  "name": "sticker.homes",
+  "short_name": "sticker.homes",
+  "description": "Make sticker sheets you can print and cut at home.",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#f7efe0",
+  "theme_color": "#fefaf1",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
