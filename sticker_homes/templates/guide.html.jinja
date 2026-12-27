@@ -1,0 +1,289 @@
+{% extends "base.html.jinja" %}
+{% block title %}How to print stickers at home · {{ site_name }}{% endblock %}
+{% block description %}An animated guide to making stickers at home: dye, pigment or laser, sticker paper, cold laminate, rollers and scan-to-cut machines, then the whole process step by step.{% endblock %}
+
+{# One 3D figure. static/guide/scenes.js has a scene of the same name; `alt` describes it. #}
+{% macro figure(scene, tint, alt, name='', cls='') -%}
+<div class="stage3d tint-{{ tint }} {{ cls }}" data-scene="{{ scene }}"{% if name %} data-name="{{ name }}"{% endif %}>
+  <canvas role="img" aria-label="{{ alt }}"></canvas>
+  <div class="tags" data-tags></div>
+  <button type="button" class="play" data-play="on" hidden></button>
+</div>
+{%- endmacro %}
+
+{# A row of choices that changes a figure: options are (value, label), the first is on. #}
+{% macro choices(stage, key, options, label) -%}
+<div class="choices" role="group" aria-label="{{ label }}">
+  {% for value, text in options %}<button type="button" data-stage="{{ stage }}" data-key="{{ key }}" data-value="{{ value }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ text }}</button>{% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro modal(id, title) -%}
+<dialog id="{{ id }}" class="modal" aria-labelledby="{{ id }}-title">
+  <div class="modal-box panel max-w-3xl p-4 sm:p-6">
+    <div class="flex items-start gap-3 mb-3">
+      <h3 id="{{ id }}-title" class="font-display text-2xl flex-1">{{ title }}</h3>
+      <button type="button" class="btn btn-sm btn-circle btn-ghost" data-close aria-label="Close">✕</button>
+    </div>
+    {{ caller() }}
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{%- endmacro %}
+
+{% block content %}
+<article id="guide" class="guide">
+
+<header class="guide-hero">
+  <div>
+    <h1 class="font-display text-5xl md:text-6xl leading-[0.95]">Welcome to the sticker lab</h1>
+    <p class="mt-5 text-lg text-base-content/80 max-w-prose">Printing good stickers at home takes a printer, sticky paper, a clear film and something to cut with. Meet the crew, see what each one does, then follow a sheet from upload to peel.</p>
+    <p class="mt-6 flex flex-wrap gap-3">
+      <a href="#steps" class="btn btn-primary btn-lg btn-pop">Show me the steps</a>
+      <a href="#kits" class="btn btn-lg btn-pop bg-base-100">What should I buy?</a>
+    </p>
+  </div>
+  {{ figure('hero', 'sun', 'The front of a house peels away like a sticker. Inside are a printer, a cutting machine, a roller, sheets of laminate and a stack of sticker paper, all with friendly faces.', cls='stage-hero') }}
+</header>
+
+<section id="printer" class="gear">
+  <div class="gear-head">
+    <h2>Printer</h2>
+    <p>Any colour printer can make stickers. What matters is what it puts on the paper, because that decides whether your sticker survives a wet bottle or a sunny window.</p>
+  </div>
+  <div class="gear-fig">
+    {{ figure('inks', 'mint', 'Three slices of sticker paper side by side. Dye ink soaks into the coating, pigment grains sit on top, and laser toner is melted onto the surface by a hot roller.') }}
+    {{ choices('inks', 'mode', [('print', 'Print'), ('water', 'Splash it'), ('sun', 'Leave it in the sun')], 'What happens to the ink') }}
+    <p class="note" data-when="inks:mode:print">Dye dissolves into the paper’s coating. Pigment is solid grains that dry on the surface. A laser printer melts plastic powder onto it.</p>
+    <p class="note" data-when="inks:mode:water">Water dissolves dye again, so it spreads. Pigment grains and melted toner have nothing to dissolve.</p>
+    <p class="note" data-when="inks:mode:sun">Sunlight breaks up dye first. Pigment and toner fade too, but much more slowly.</p>
+  </div>
+  <div class="gear-more">
+    <details name="printer" data-main open><summary>Dye inkjet</summary>
+      <p>The most common home printer. Colours are bright and photos look smooth. Without laminate, one wet finger can smear it, so plan on covering every sheet.</p></details>
+    <details name="printer"><summary>Pigment inkjet</summary>
+      <p>The best fit for stickers. It handles water and light well even before you laminate. Colours can look a little calmer on glossy paper, and the surface can scratch.</p>
+      <p>Many inkjets mix the two: pigment black with dye colours. Look up your ink cartridge or bottle to be sure.</p></details>
+    <details name="printer"><summary>Laser</summary>
+      <p>Fast, dry straight away and happy with water. Flat colours look great, soft photo gradients less so.</p>
+      <p><strong>Only use sheets marked for laser printers.</strong> The fuser runs at around 200 °C, and inkjet vinyl can melt inside it.</p></details>
+    <p class="gear-links">
+      <button type="button" class="btn btn-sm btn-pop bg-base-100" data-open="m-inside">Look inside both printers</button>
+      <button type="button" class="btn btn-sm btn-pop bg-base-100" data-open="m-compare">Compare all three</button>
+    </p>
+    <p class="verdict"><strong>Already own a printer?</strong> Start with it. Dye ink under laminate makes a perfectly good sticker.</p>
+  </div>
+</section>
+
+<section id="paper" class="gear flip">
+  <div class="gear-head">
+    <h2>Sticker paper</h2>
+    <p>Every sheet is a sandwich: a face that takes the ink, a layer of glue, and a slick backing that lets go. Pick a face to see how it behaves.</p>
+  </div>
+  <div class="gear-fig">
+    {{ figure('paper', 'rose', 'A sheet of sticker paper separates into its face, its glue and its backing, comes back together, and then the corner peels up.') }}
+    {{ choices('paper', 'kind', [('matte', 'Matte'), ('glossy', 'Glossy'), ('vinyl', 'Vinyl'), ('clear', 'Clear'), ('holo', 'Holographic')], 'Kind of sticker paper') }}
+    <p class="note" data-when="paper:kind:matte"><strong>Matte paper.</strong> Cheap, easy to print, easy to write on. It tears and soaks up water, so it suits notebooks, parcels and practice runs.</p>
+    <p class="note" data-when="paper:kind:glossy"><strong>Glossy paper.</strong> Punchier colour and deeper black. Ink takes longer to dry on it, and it’s still paper underneath.</p>
+    <p class="note" data-when="paper:kind:vinyl"><strong>Vinyl.</strong> A thin, bendy plastic that doesn’t tear and follows curves. With laminate on top it’s the one for bottles, laptops and bikes.</p>
+    <p class="note" data-when="paper:kind:clear"><strong>Clear film.</strong> Home printers have no white ink, so white areas turn see-through and pale colours nearly vanish. Best for bold, dark art.</p>
+    <p class="note" data-when="paper:kind:holo"><strong>Holographic.</strong> The rainbow shows wherever your art is white or light. Shiny sheets can confuse a cutter’s scanner, so test one first.</p>
+  </div>
+  <div class="gear-more">
+    <details name="paper" data-main open><summary>Match the sheet to the printer</summary>
+      <p>Packs are marked <strong>inkjet</strong> or <strong>laser</strong>. Inkjet sheets have a coating that holds wet ink. Laser sheets are built to take heat. Swap them and you get smears at best, and melted vinyl in your printer at worst.</p></details>
+    <details name="paper"><summary>Which side do I print on?</summary>
+      <p>The face, never the backing. Mark a corner of plain paper with a pen, print one page, and you’ll know which way up your tray wants it. The backing often has a logo, a grid or a slit.</p></details>
+    <details name="paper"><summary>Permanent or removable glue?</summary>
+      <p>Most sheets are permanent. For walls, laptops you’ll sell or anything rented, look for “removable” on the pack.</p></details>
+    <p class="verdict"><strong>First pack:</strong> matte paper to learn on, then white vinyl for stickers you want to keep.</p>
+  </div>
+</section>
+
+<section id="laminate" class="gear">
+  <div class="gear-head">
+    <h2>Laminate</h2>
+    <p>A thin film that goes over the print before you cut. It’s the difference between a sticker that lasts a week on a water bottle and one that lasts through the dishes. It can also be pure decoration: holographic films make a plain print shimmer.</p>
+  </div>
+  <div class="gear-fig">
+    {{ figure('laminate', 'sky', 'Two identical cat stickers. The bare one smears, scratches and fades. The laminated one sheds water, resists scratches and keeps most of its colour. Holographic films turn the same print rainbow, glittery, starry or cracked like glass.') }}
+    {{ choices('laminate', 'mode', [('water', 'Water'), ('scratch', 'Keys'), ('sun', 'Sunlight'), ('holo', 'Holographic')], 'What laminate does for a print') }}
+    <p class="note" data-when="laminate:mode:water">Bare paper drinks the drops and the ink runs. On film they bead up and roll off.</p>
+    <p class="note" data-when="laminate:mode:scratch">Keys scrape ink straight off a bare print. The film takes the scuffs instead.</p>
+    <p class="note" data-when="laminate:mode:sun">Film with a UV filter slows fading. It doesn’t stop it, so ink choice still counts outdoors.</p>
+    <p class="note" data-when="laminate:mode:holo">Same printer, same paper, different film. The pattern catches the light as you tilt the sticker, and it still protects the print.</p>
+  </div>
+  <div class="gear-more">
+    <details name="laminate" data-main open><summary>Why cold laminate?</summary>
+      <p>Cold film has its own glue and only needs pressure. No heat means nothing to melt, warp or bubble, so it’s safe on vinyl and on inkjet prints. Buy A4 sheets with a peel-off backing. They match your sticker paper, need no trimming, and are easier to find and handle at home than film on a roll.</p></details>
+    <details name="laminate"><summary>What about hot laminating pouches?</summary>
+      <p>They’re made for menus and ID cards. The pouch is thick, seals both sides so you can’t peel the backing, and the heat can ruin vinyl. Skip them for stickers.</p></details>
+    <details name="laminate"><summary>Gloss or matte?</summary>
+      <p>Gloss makes colours pop. Matte hides fingerprints and small bubbles, and reflects less under a cutter’s scanner.</p></details>
+    <details name="laminate"><summary>Holographic and sparkle films</summary>
+      <p>These go on exactly like clear film and come in many patterns: smooth rainbow, glitter, stars, dots, hearts, cracked glass. The effect covers the whole sticker, art and white border alike. Holographic <a class="link" href="#paper">paper</a> is the other way round: it shines through only where there’s little ink.</p>
+      <p>Bold, simple art holds up best, since fine detail gets lost in the sparkle. Shiny patterns can also hide the cut line from a scanner, so test one sheet before a big batch.</p></details>
+    <p class="verdict"><strong>Let the ink dry first.</strong> Overnight is a safe habit. Damp ink under film turns hazy or stops the glue from holding.</p>
+  </div>
+</section>
+
+<section id="roller" class="gear flip">
+  <div class="gear-head">
+    <h2>Roller</h2>
+    <p>Laying film by hand traps air. A small hand-cranked roller presses the film down in one thin line, so the air always has a way out.</p>
+  </div>
+  <div class="gear-fig">
+    {{ figure('roller', 'sun', 'A small hand-cranked laminator. A print and a sheet of laminate go in together, a strip of backing is peeled off, the rollers turn back to stick that strip, then the backing is pulled out and both sheets roll through as one.') }}
+    {{ choices('roller', 'how', [('roller', 'With a roller'), ('hand', 'By hand')], 'How to apply the film') }}
+    <p class="note" data-when="roller:how:roller">The rollers hold both sheets in line while you stick the first strip. After that nothing can slip, and the film goes on straight.</p>
+    <p class="note" data-when="roller:how:hand">It can be done with a card or squeegee. Go slowly, work from the middle out, and expect a few bubbles.</p>
+  </div>
+  <div class="gear-more">
+    <details name="roller" data-main open><summary>The roll-back trick</summary>
+      <ol>
+        <li>Lay the laminate on your print, backing still on, and line up the edges. Any size works if both sheets match.</li>
+        <li>Roll both in together until a few centimetres stick out the other side. Now they’re clamped.</li>
+        <li>Lift the film at that end, peel off a short strip of backing and fold it under. Lay the film back down.</li>
+        <li>Roll backwards. The bare strip sticks to the print and joins the two sheets.</li>
+        <li>Lift the film on the other side, pull out the rest of the backing and roll forwards all the way through.</li>
+      </ol></details>
+    <details name="roller"><summary>Why not just stick it on?</summary>
+      <p>Bare film grabs the paper wherever it first touches, and a tiny angle at the top is a big gap at the bottom. Here the sheets are lined up while nothing is sticky yet, and the glued strip keeps them that way.</p></details>
+    <details name="roller"><summary>What to look for</summary>
+      <p>An opening wider than your paper: A4 is 21 cm across. Soft silicone rollers and springs at both ends keep the pressure even. The one in the animation is about 31 cm wide and weighs under 2 kg.</p></details>
+    <details name="roller"><summary>I still got a bubble</summary>
+      <p>Prick it at the edge with a pin and press the air towards the hole. If it sits outside a cut line, ignore it. If there’s grit under the film, it’s there for good, so wipe the print and rollers before you start.</p></details>
+  </div>
+</section>
+
+<section id="cutter" class="gear">
+  <div class="gear-head">
+    <h2>Cutter</h2>
+    <p>Scissors are a fine start. A scan-to-cut machine looks at your printed sheet, finds the outlines and cuts all of them while you make tea.</p>
+  </div>
+  <div class="gear-fig">
+    {{ figure('cutters', 'rose', 'A cutting machine scans a sheet of stickers, then slides the mat back and forth under a moving blade to cut around each one.') }}
+    {{ choices('cutters', 'tool', [('machine', 'Scan-to-cut machine'), ('scissors', 'Scissors')], 'Cutting tool') }}
+    <p class="note" data-when="cutters:tool:machine">The mat moves one way and the blade moves the other. Together they can reach any point on the sheet.</p>
+    <p class="note" data-when="cutters:tool:scissors">Leave a white border so small wobbles don’t show. Simple round shapes are far easier than spikes.</p>
+  </div>
+  <div class="gear-more">
+    <details name="cutter" data-main open><summary>What does “scan” change?</summary>
+      <p>Machines such as the Brother ScanNCut have a scanner built in. They follow the black line {{ site_name }} prints around each sticker, so you don’t need design software or a cut file, and a slightly crooked print still cuts right.</p></details>
+    <details name="cutter"><summary>I have a Cricut or Silhouette</summary>
+      <p>Those find printed registration marks from their own software instead of scanning outlines, so our PDF won’t cut on its own. You can bring the page image into that software and use its print-and-cut tools.</p></details>
+    <details name="cutter"><summary>Looking after the blade</summary>
+      <p>Glue builds up on the tip and starts to drag. Wipe it now and then, and swap the blade when corners begin to tear. Keep the mat clean so the sheet can’t shift.</p></details>
+    <p class="gear-links"><button type="button" class="btn btn-sm btn-pop bg-base-100" data-open="m-depth">Half cut or full cut?</button></p>
+  </div>
+</section>
+
+<section id="steps" class="walk">
+  <h2>From upload to peel</h2>
+  <p class="walk-intro">Here’s how it all fits together with {{ site_name }}.</p>
+  <div class="walk-grid">
+    <div class="walk-stage">
+      {{ figure('step1', 'mint', 'Animation of the current step: gathering stickers, grouping them in a home, packing them on a page, printing, laminating or cutting.', name='flow') }}
+    </div>
+    <ol>
+      <li data-step="1" class="current"><h3>Gather your stickers</h3>
+        <p>Upload your own PNGs, or pick from the <a class="link" href="/library">public library</a>. Uploads stay private until you choose to share them.</p>
+        <details><summary>What makes a good image?</summary><p>A PNG with a transparent background, at least 700 pixels across for a 5 cm sticker. The editor warns you when an image is too small for the size you picked.</p></details></li>
+      <li data-step="2"><h3>Give them a home</h3>
+        <p>Group designs that belong together into a sticker home. One home can hold as many print sheets as you like. {% if user %}<a class="link" href="/homes">Open your homes</a>{% else %}<a class="link" href="/auth/login?next=/homes">Log in to build one</a>{% endif %}.</p></li>
+      <li data-step="3"><h3>Build the PDF</h3>
+        <p>Set the size and number of copies, then press <strong>Build sheet</strong>. Stickers are turned and packed by their real shape, and each gets one black cut line. Download it with <strong>Open PDF</strong>.</p>
+        <details><summary>Border and cut line settings</summary><p>The cut line starts 2 mm outside your art. More white makes cutting easier and hides small errors. Keep at least 1 mm.</p></details></li>
+      <li data-step="4"><h3>Print it and let it dry</h3>
+        <p>Print at <strong>100 %</strong> or <strong>Actual size</strong>, never “Fit to page”. Choose the best quality and the paper type that matches your sheet. Then leave it alone, ideally overnight.</p>
+        <details><summary>How long is long enough?</summary><p>An inkjet print feels dry in minutes, but moisture keeps leaving it for hours. 24 hours is the usual advice before laminating. Dark areas, glossy sheets and humid rooms need the most time. Laser prints are ready straight away.</p></details></li>
+      <li data-step="5"><h3>Roll on the laminate</h3>
+        <p>Wipe off any dust, line up a sheet of laminate with your print and use the <a class="link" href="#roller">roll-back trick</a>: stick a short strip first, then roll the rest. Laminate before you cut, so the film ends exactly at the sticker’s edge.</p></li>
+      <li data-step="6"><h3>Cut, then peel</h3>
+        <p>On a ScanNCut use <strong>Direct Cut</strong>, check that every sticker shows one outline, choose <strong>Half Cut</strong>, and set <strong>Outline Distance</strong> to <strong>−0.5 mm</strong> or <strong>−0.75 mm</strong>. The blade then runs just inside the black line.</p>
+        <p class="gear-links"><button type="button" class="btn btn-sm btn-pop btn-primary" data-open="m-inset">Try the inset yourself</button>
+          <button type="button" class="btn btn-sm btn-pop bg-base-100" data-open="m-depth">See half cut</button></p>
+        <details><summary>Before the first real sheet</summary><p>Run the machine’s test cut in a corner. The sticker should lift off while the backing stays whole. Laminate adds thickness, so test again whenever you change film or paper.</p></details></li>
+    </ol>
+  </div>
+</section>
+
+<section id="kits" class="gear-wide">
+  <h2>Three ways to start</h2>
+  <div class="overflow-x-auto panel">
+    <table class="table">
+      <thead><tr><th></th><th>Try it out</th><th>Make them last</th><th>The full lab</th></tr></thead>
+      <tbody>
+        <tr><th>Printer</th><td>The one you have</td><td>The one you have</td><td>Pigment inkjet</td></tr>
+        <tr><th>Paper</th><td>Matte sticker paper</td><td>White vinyl</td><td>Vinyl, clear and holographic</td></tr>
+        <tr><th>Laminate</th><td>None</td><td>Clear film sheets</td><td>Clear and holographic film sheets</td></tr>
+        <tr><th>Applied with</th><td>–</td><td>A card or squeegee</td><td>Hand-cranked roller</td></tr>
+        <tr><th>Cut with</th><td>Scissors</td><td>Scissors or craft knife</td><td>Scan-to-cut machine</td></tr>
+        <tr><th>Good for</th><td>Notebooks and gifts</td><td>Bottles and laptops</td><td>Batches, markets, swaps</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="help" class="gear-wide">
+  <h2>When something goes wrong</h2>
+  <div class="help-grid">
+    <details><summary>The cutter can’t find some stickers</summary><p>Print the lines darker: best quality, fresh black ink. Check that the sheet lies flat on the mat. If shiny film is glaring under the scanner, try matte laminate.</p></details>
+    <details><summary>A black edge is left on the sticker</summary><p>Move the cut further in: go from −0.5 to −0.75 mm. <button type="button" class="link" data-open="m-inset">See why</button></p></details>
+    <details><summary>The blade cuts into the art</summary><p>The inset is too deep or the border too thin. Go back towards −0.5 mm, or give the sticker a wider white border in the editor.</p></details>
+    <details><summary>Ink smears under the roller</summary><p>It wasn’t dry. Wait a full day, and check that the printer’s paper type matches the sheet, since the wrong one can lay down too much ink.</p></details>
+    <details><summary>Stickers came out the wrong size</summary><p>The print dialog scaled the page. Set it to 100 % or Actual size and print again.</p></details>
+    <details><summary>Corners lift after a few days</summary><p>Clean and dry the surface before sticking, press the edges down hard, and give the glue a day before it meets water.</p></details>
+  </div>
+  <p class="mt-8 flex flex-wrap gap-3 items-center">
+    <a href="{{ '/homes' if user else '/auth/login?next=/homes' }}" class="btn btn-primary btn-lg btn-pop">Build your first sheet</a>
+    <a href="/library" class="btn btn-lg btn-pop bg-base-100">Browse the library</a>
+  </p>
+</section>
+
+{% call modal('m-inside', 'Inside the printers') %}
+  {{ figure('printers', 'mint', 'A see-through printer. The inkjet slides a print head from side to side. The laser printer draws on a drum, rolls powder onto the paper and melts it with a hot roller.') }}
+  {{ choices('printers', 'type', [('inkjet', 'Inkjet'), ('laser', 'Laser')], 'Printer type') }}
+  <p class="note" data-when="printers:type:inkjet">The head slides from side to side and sprays drops far too small to see. The paper moves forward a little after every pass. Dye and pigment printers both work this way.</p>
+  <p class="note" data-when="printers:type:laser">A laser draws the page on a turning drum. Powder sticks where the light hit, rolls onto the paper, and a hot fuser melts it in place. That heat is why the sheet has to be made for laser printers.</p>
+{% endcall %}
+
+{% call modal('m-compare', 'Dye, pigment and laser') %}
+  <div class="overflow-x-auto"><table class="table">
+    <thead><tr><th></th><th>Dye</th><th>Pigment</th><th>Laser</th></tr></thead>
+    <tbody>
+      <tr><th>How it holds on</th><td>Soaks in</td><td>Dries on top</td><td>Melted on</td></tr>
+      <tr><th>Water, no laminate</th><td>Runs</td><td>Mostly fine</td><td>Fine</td></tr>
+      <tr><th>Sunlight</th><td>Fades first</td><td>Lasts longest</td><td>Lasts well</td></tr>
+      <tr><th>Photos and gradients</th><td>Excellent</td><td>Very good</td><td>Fair</td></tr>
+      <tr><th>Vinyl</th><td>Inkjet vinyl</td><td>Inkjet vinyl</td><td>Laser-rated only</td></tr>
+      <tr><th>Wait before laminating</th><td>Overnight</td><td>Overnight</td><td>None</td></tr>
+      <tr><th>Laminate?</th><td>Always</td><td>For handling and outdoors</td><td>For scratches</td></tr>
+    </tbody></table></div>
+  <p class="note">These are typical results. Ink brand and paper make a real difference, so test your own pair.</p>
+{% endcall %}
+
+{% call modal('m-depth', 'How deep should the blade go?') %}
+  {{ figure('depth', 'sky', 'A cross-section of laminate, paper, glue, backing and mat with a blade cutting down into it.') }}
+  <label class="slider" for="depth-range"><span>Blade depth</span>
+    <input type="range" id="depth-range" class="range range-primary range-sm" min="5" max="100" value="62" data-stage="depth" data-key="depth" /></label>
+  <p class="note" data-when="depth:depth:0:50"><strong>Too shallow.</strong> The glue layer is still joined, so the sticker tears when you peel it.</p>
+  <p class="note" data-when="depth:depth:51:76"><strong>Half cut, also called kiss cut.</strong> Through the film, paper and glue, but not the backing. Stickers stay on the sheet and peel off cleanly. This is the one you want.</p>
+  <p class="note" data-when="depth:depth:77:100"><strong>Full cut.</strong> Through the backing too, so you get loose single stickers to hand out. Go much further and you’re only wearing out the mat.</p>
+{% endcall %}
+
+{% call modal('m-inset', 'Why cut inside the line?') %}
+  {{ figure('inset', 'rose', 'A blade cuts around a round sticker. The cut is slightly off centre, as in real life. Without an inset, part of the black line stays on the sticker.') }}
+  <label class="slider" for="inset-range"><span>Outline Distance</span>
+    <input type="range" id="inset-range" class="range range-primary range-sm" min="-3" max="0" step="0.25" value="-0.5" data-stage="inset" data-key="inset" data-unit=" mm" />
+    <output for="inset-range"></output></label>
+  <p class="note" data-when="inset:inset:-0.25:0"><strong>A black edge stays on.</strong> No scan is perfect. The cut drifts by a fraction of a millimetre, and any part of the line that ends up inside stays on your sticker.</p>
+  <p class="note" data-when="inset:inset:-0.5:-0.5"><strong>−0.5 mm is a good start.</strong> With our default thin line, nearly all of the black is gone. At most a hair of it is left where the cut drifts.</p>
+  <p class="note" data-when="inset:inset:-1.25:-0.75"><strong>Clean all round.</strong> The blade stays in the white border even where the cut drifts. If you print thicker lines, go in by the extra thickness too.</p>
+  <p class="note" data-when="inset:inset:-2:-1.5"><strong>Getting tight.</strong> The white border is wearing thin on one side, and the drift starts to show.</p>
+  <p class="note" data-when="inset:inset:-3:-2.25"><strong>Too far.</strong> The blade is into your art. Use a smaller inset or a wider border.</p>
+  <p class="text-sm text-base-content/70 mt-2">Drawn to scale for our defaults: a 2 mm border, a 0.35 mm line, and a cut that lands 0.2 mm off.</p>
+{% endcall %}
+</article>
+{% endblock %}
+{% block scripts %}<script type="module" src="/static/guide/guide.js?v={{ version }}"></script>{% endblock %}

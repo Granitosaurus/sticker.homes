@@ -346,3 +346,119 @@ dialog.modal .modal-box { max-height: calc(100dvh - 2rem); }
 /* Home page: the home and its sheets on the left, the sticker picker on the right. */
 .editor-grid-flip { grid-template-columns: 420px minmax(0, 1fr); }
 @media (max-width: 1023px) { .editor-grid-flip { grid-template-columns: minmax(0, 1fr); } }
+
+.guide-cta { background: color-mix(in oklab, var(--color-accent) 35%, var(--color-base-100)); }
+
+/* ------------------------------------------------------------- guide (/guide)
+   3D figures: static/guide/. The stage colours stay bright in dark mode because the
+   models' ink outlines are drawn for them; labels on a stage use fixed ink on cream. */
+.guide { --ink: #23263a; --paper: #fffaf0; }
+.guide h2 { font-size: clamp(2rem, 4.5vw, 3rem); font-weight: 900; letter-spacing: -0.02em; line-height: 1; }
+.guide [id] { scroll-margin-top: 5rem; }
+.guide [hidden] { display: none; }
+.stage3d {
+  position: relative; overflow: hidden; aspect-ratio: 4 / 3; color: var(--ink);
+  border: 2px solid var(--color-base-content); border-radius: var(--radius-box);
+  box-shadow: 4px 4px 0 var(--color-base-content);
+}
+.stage3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
+.stage3d canvas:active { cursor: grabbing; }
+.guide.no-3d .stage3d { display: none; }
+.tint-sun { background: #f9d876; } .tint-mint { background: #9bd6cb; } .tint-rose { background: #f7b7a6; } .tint-sky { background: #a9cff0; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="homes"]) .stage3d { filter: brightness(0.9); } }
+[data-theme="homesdark"] .stage3d { filter: brightness(0.9); }
+
+.tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.tag {
+  position: absolute; left: 0; top: 0; width: max-content; max-width: 15rem; opacity: 0; visibility: hidden;
+  transition: opacity 0.2s, visibility 0.2s; line-height: 1.15; text-align: center; font-size: 0.85rem;
+}
+.tag > * { display: block; }
+.tag b {
+  translate: -50% calc(-100% - 9px); padding: 0.28rem 0.6rem; border-radius: 0.7rem;
+  background: var(--paper); border: 2px solid var(--ink); font-weight: 800; position: relative;
+}
+.tag b::after {
+  content: ""; position: absolute; left: 50%; bottom: -7px; width: 9px; height: 9px; background: var(--paper);
+  border: solid var(--ink); border-width: 0 2px 2px 0; transform: translateX(-50%) rotate(45deg);
+}
+.tag-below b { translate: -50% 0; } .tag-below b::after, .tag-mid b::after { display: none; }
+.tag-mid b { translate: 0 -50%; padding: 0.05rem 0.45rem; font-size: 0.78rem; margin-left: -50%; }
+.tag i { display: none; }
+.tag.on { opacity: 1; visibility: visible; }
+a.tag { pointer-events: auto; }
+a.tag:hover b, a.tag:focus-visible b { background: var(--color-accent); }
+.tag.active { z-index: 2; }
+.tag.active b { background: var(--color-accent); }
+.tag.active b::after { background: var(--color-accent); }
+
+.stage3d .play {
+  position: absolute; right: 0.6rem; top: 0.6rem; width: 2rem; height: 2rem; border-radius: 999px; cursor: pointer;
+  background: var(--paper); border: 2px solid var(--ink); display: grid; place-items: center;
+}
+.stage3d .play::before { content: ""; width: 9px; height: 11px; border: solid var(--ink); border-width: 0 3px; }
+.stage3d .play[data-play="off"]::before { width: 0; height: 0; border: solid transparent; border-width: 6px 0 6px 10px; border-left-color: var(--ink); margin-left: 3px; }
+
+.guide-hero { display: grid; gap: 2rem; align-items: center; padding-block: 1rem 2rem; }
+.stage-hero { aspect-ratio: 1.15; }
+@media (min-width: 1024px) { .guide-hero { grid-template-columns: 1fr 1.35fr; } }
+
+.gear { display: grid; gap: 1rem 2.5rem; margin-top: 6rem; grid-template-columns: minmax(0, 1fr); }
+.gear-head p, .walk-intro { margin-top: 0.75rem; font-size: 1.1rem; max-width: 60ch; color: color-mix(in oklch, var(--color-base-content) 82%, transparent); }
+@media (min-width: 1024px) {
+  .gear { grid-template-columns: 1.45fr 1fr; grid-template-rows: auto 1fr; grid-template-areas: "fig head" "fig more"; }
+  .gear.flip { grid-template-columns: 1fr 1.45fr; grid-template-areas: "head fig" "more fig"; }
+  .gear-head { grid-area: head; } .gear-fig { grid-area: fig; } .gear-more { grid-area: more; }
+}
+.choices { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.1rem; }
+.choices button {
+  padding: 0.4rem 0.9rem; border: 2px solid var(--color-base-content); border-radius: 999px; font-weight: 700; font-size: 0.95rem;
+  background: var(--color-base-100); cursor: pointer;
+}
+.choices button:hover { background: var(--color-base-300); }
+.choices button[aria-pressed="true"] { background: var(--color-base-content); color: var(--color-base-100); }
+.choices button:focus-visible, .stage3d .play:focus-visible { outline: 3px solid var(--color-primary); outline-offset: 2px; }
+.guide .note { margin-top: 0.75rem; max-width: 65ch; }
+.guide .gear-fig .note, .modal .note { min-height: 3.2em; }
+
+.guide details { border-bottom: 2px solid color-mix(in oklch, var(--color-base-content) 16%, transparent); }
+.guide summary { cursor: pointer; padding: 0.7rem 0; font-weight: 800; list-style: none; display: flex; justify-content: space-between; gap: 1rem; }
+.guide summary::-webkit-details-marker { display: none; }
+.guide summary::after { content: "+"; font-size: 1.3em; line-height: 1; color: var(--color-primary); }
+.guide details[open] > summary::after { content: "–"; }
+.guide details > :not(summary) { padding-bottom: 0.8rem; color: color-mix(in oklch, var(--color-base-content) 82%, transparent); max-width: 60ch; }
+.guide details ol { list-style: decimal; padding-left: 1.3rem; display: grid; gap: 0.3rem; }
+.gear-links { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1.1rem; }
+.verdict { margin-top: 1.1rem; padding: 0.8rem 1rem; border-radius: 1rem; background: color-mix(in oklab, var(--color-accent) 30%, var(--color-base-100)); }
+
+.walk, .gear-wide { margin-top: 6rem; }
+.walk-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+.walk-stage { position: sticky; top: 3.7rem; z-index: 10; padding-block: 0.75rem; background: var(--color-base-200); }
+.walk-stage .stage3d { aspect-ratio: auto; height: 38svh; }
+.walk ol { counter-reset: step; }
+.walk ol > li { counter-increment: step; padding: 2rem 0 3rem; min-height: 42svh; }
+.walk h3 { font-size: 1.6rem; font-weight: 900; letter-spacing: -0.02em; display: flex; align-items: center; gap: 0.7rem; margin-bottom: 0.6rem; }
+.walk h3::before {
+  content: counter(step); flex: none; width: 2.3rem; height: 2.3rem; border-radius: 999px; display: grid; place-items: center; font-size: 1.2rem;
+  border: 2px solid var(--color-base-content); background: var(--color-base-100); transition: background 0.2s;
+}
+.walk li.current h3::before { background: var(--color-accent); color: var(--color-accent-content); }
+.walk li details { margin-top: 0.6rem; }
+.guide.no-3d .walk-stage { display: none; } .guide.no-3d .walk ol > li { min-height: 0; padding-block: 1rem; }
+@media (min-width: 1024px) {
+  .walk-grid { grid-template-columns: 1.45fr 1fr; gap: 2.5rem; margin-top: 1.5rem; }
+  .walk-stage { align-self: start; top: 5rem; padding: 0; background: none; }
+  .walk-stage .stage3d { height: auto; aspect-ratio: 4 / 3; max-height: calc(100svh - 7rem); width: 100%; }
+  .walk ol > li { min-height: 60svh; display: flex; flex-direction: column; justify-content: center; }
+  .walk ol > li:first-child { padding-top: 0; }
+}
+.gear-wide h2 { margin-bottom: 1.25rem; }
+.gear-wide .table th:first-child, .modal .table th:first-child { white-space: nowrap; }
+.help-grid { display: grid; gap: 0 2.5rem; align-items: start; }
+@media (min-width: 768px) { .help-grid { grid-template-columns: 1fr 1fr; } }
+.slider { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-top: 1.1rem; font-weight: 700; }
+.slider input { flex: 1; min-width: 10rem; }
+.slider output { min-width: 5.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+.modal .stage3d { aspect-ratio: 16 / 10; max-height: 52svh; width: 100%; box-shadow: none; }
+@media (max-width: 480px) { .modal .stage3d { aspect-ratio: 1.15; } .tag { font-size: 0.75rem; max-width: 10.5rem; } .tag-below { max-width: 6.6rem; } .tag-mid b { font-size: 0.65rem; border-width: 0; } }
+@media (prefers-reduced-motion: no-preference) { html:has(.guide) { scroll-behavior: smooth; } }

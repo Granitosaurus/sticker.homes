@@ -376,3 +376,21 @@ Why things are the way they are. First iteration: 2026-12-06.
 - `/img/` hits served from Cloudflare's edge never reach the app, so they aren't counted.
 - On stork, once: `mkdir /var/lib/roost-drop/sticker.homes && podman unshare chown 10001:10001
   /var/lib/roost-drop/sticker.homes` (check the container uid in the Dockerfile first).
+
+## Printing guide (`/guide`)
+
+- All text, figure slots and controls are in `templates/guide.html.jinja`; the page reads fine as an
+  article without JS or WebGL. `static/guide/`: `scenes.js` (one function per animation), `kit.js`
+  (materials, bendable paper, sticker art, the machines), `guide.js` (runs the figures).
+- A figure is `figure('<scene>', tint, alt)`. Buttons and sliders carry `data-stage/-key/-value` and
+  land in the scene's `S.state`; captions use `data-when="stage:key:value"` (or `:from:to`).
+- One WebGL renderer draws every figure and copies it to that figure's 2D canvas (browsers cap live
+  contexts). Only visible figures are drawn. Every figure starts by itself when it comes into
+  view, also with reduced motion (owner's choice, 2026-12-27), and has a pause button; `poster` is
+  the moment a paused figure shows when its mode changes.
+- three.js is vendored as `static/vendor/three-<version>.min.js`, a tree-shaken bundle made by
+  `scripts/build_three.sh`: the CSP allows no CDN and no inline import map. Using another three
+  class means adding it to that script's list and rebuilding. Renovate doesn't track it.
+- `guide.js` passes its own `?v=` on to the modules it imports, so a release never mixes versions.
+- The inset demo is to scale for the pipeline defaults (`Options.outline` 2 mm, `line_width`
+  0.35 mm); change it (and its captions) if those change.
