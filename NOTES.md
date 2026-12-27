@@ -365,6 +365,27 @@ Why things are the way they are. First iteration: 2026-12-06.
 - Not done: picking a region by tapping or drawing on the photo (the model supports it),
   layer decomposition (several cut-outs at once), and a per-user setting for an own key.
 
+## Link previews and page metadata (`cards.py`)
+
+- `base.html.jinja` writes every `og:`/`twitter:` tag from the page's `title` and `description`
+  blocks; pages override `og_title`, or pass `card` (picture + alt), `canonical`, `share_url` or
+  `fediverse_creator` to `render`. Error pages empty the `social` block and are `noindex`.
+- A public home (link-only included, that's what gets shared) has `/user/<acct>/home/<slug>/card.jpg`,
+  a public library sticker `/s/<id>/card.jpg`: 1200x630, drawn from the 320 px thumbnails and kept in
+  memory. Access is checked as a stranger, whoever asks, because the answer is cached for everyone.
+  JPEG because WhatsApp drops heavy images.
+- The `?v=` hash changes with the title, theme and stickers, so platforms fetch a new picture. Cards
+  aren't in the CDN purge queue: they expire after 5 minutes at the edge instead. Platforms keep their own
+  copies, which no takedown of ours can reach.
+- `cards.THEMES` repeats the `.home-theme-*` colours of `assets/app.css` as hex; keep them in step.
+- The font is Nunito (OFL, `sticker_homes/fonts/`). It has no emoji, CJK, Thai or Arabic: such characters
+  are dropped from the picture, and a title made mostly of them becomes "A sticker home" (the text tags
+  keep the real title).
+- Site and guide cards plus the PNG/ICO icons are built by `scripts/build_social.py` and committed.
+- `fediverse:creator` credits a home's Mastodon owner. Mastodon only shows it if they allow this domain in
+  their profile's author attribution settings; same for @stickerhomes on the site's own pages.
+- HEAD is answered like GET (`app.answer_head`); Litestar alone returns 405.
+
 ## Operator traffic stats
 
 - `webstats.py` (same module as giveaway.quest): an ASGI wrapper around `app.asgi_handler`

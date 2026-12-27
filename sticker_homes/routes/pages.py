@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Annotated, Any
 
-from litestar import Request, Router, get, post
+from litestar import Request, Response, Router, get, post
 from litestar.datastructures import UploadFile
 from litestar.di import NamedDependency
 from litestar.enums import RequestEncodingType
@@ -12,9 +13,10 @@ from litestar.exceptions import NotFoundException
 from litestar.params import Body, FromPath, FromQuery
 from litestar.response import Redirect, Template
 
+from .. import cards as card_art
 from .. import db, extract, generators, services, storage
 from ..config import TERMS_UPDATED, settings
-from ..web import client_ip, flash, render, require_login, write_rate_limit
+from ..web import GUIDE_CARD, client_ip, flash, render, require_login, write_rate_limit
 
 Form = Annotated[dict[str, str], Body(media_type=RequestEncodingType.URL_ENCODED)]
 Multipart = Annotated[dict[str, Any], Body(media_type=RequestEncodingType.MULTI_PART)]
@@ -54,7 +56,7 @@ def about(request: Request, user: NamedDependency[dict | None]) -> Template:
 @get("/guide", sync_to_thread=True)
 def guide(request: Request, user: NamedDependency[dict | None]) -> Template:
     """How to print stickers at home, with 3D animations (static/guide/)."""
-    return render(request, "guide.html.jinja", user=user)
+    return render(request, "guide.html.jinja", user=user, card=GUIDE_CARD)
 
 
 @get("/terms", sync_to_thread=True)
@@ -110,6 +112,30 @@ def sticker_link(sticker_id: FromPath[int]) -> Redirect:
     return Redirect(f"/library?sticker={sticker_id}")
 
 
+def _card(args: tuple | None) -> Response:
+    if args is None:
+        # Cloudflare keeps a plain 404 for a .jpg; this one ends when the home goes public.
+        return Response(
+            "Not found",
+            status_code=404,
+            media_type="text/plain",
+            headers={"cache-control": "no-store"},
+        )
+    return Response(
+        card_art.render(*args),
+        media_type="image/jpeg",
+        headers={"cache-control": card_art.CACHE_CONTROL},
+    )
+
+
+@get("/s/{sticker_id:int}/card.jpg", sync_to_thread=True)
+def sticker_card(sticker_id: FromPath[int]) -> Response:
+    """The link preview picture of a public library sticker."""
+    with db.read() as conn:
+        sticker = services.library_sticker(conn, sticker_id)
+    return _card(card_art.sticker_args(sticker) if sticker else None)
+
+
 @get("/library", sync_to_thread=True)
 def library_page(
     request: Request,
@@ -120,7 +146,7 @@ def library_page(
     sticker: FromQuery[int] = 0,
 ) -> Template:
     scope = "mine" if tab == "mine" and user else "public"
-    highlight = 0
+    highlight, shared = 0, None
     with db.read() as conn:
         stickers = services.library(conn, user, scope, q, sort=sort)
         # ?sticker=<id> points at one library sticker; show it even if the list doesn't reach it.
@@ -128,11 +154,22 @@ def library_page(
             found = next((s for s in stickers if s["id"] == sticker), None)
             if not found and (found := services.library_sticker(conn, sticker)):
                 stickers = [found, *stickers]
-            highlight = sticker if found else 0
+            highlight, shared = (sticker, found) if found else (0, None)
             if not found:
                 flash(request, "That sticker isn't in the public library (private, or taken down).")
         use = services.usage(conn, user) if user else None
         liked = services.liked_sticker_ids(conn, user, [s["id"] for s in stickers])
+    social = {}
+    if shared:
+        # Search engines should file this under the library; a shared link should show the sticker.
+        v = card_art.version(*card_art.sticker_args(shared))
+        social = {
+            "share_url": settings.url(f"/library?sticker={sticker}"),
+            "card": {
+                "path": f"/s/{sticker}/card.jpg?v={v}",
+                "alt": f"The sticker {shared['name']}",
+            },
+        }
     return render(
         request,
         "library.html.jinja",
@@ -140,6 +177,8 @@ def library_page(
         user=user,
         stickers=stickers,
         highlight=highlight,
+        shared=shared,
+        **social,
         scope=scope,
         q=q,
         usage=use,
@@ -444,12 +483,23 @@ def home_page(
         is_owner = bool(user) and user["id"] == home["owner_id"]
         cards = [services.sheet_card(conn, sh) for sh in services.home_sheets(conn, home["id"])]
         liked = bool(services.liked_home_ids(conn, user, [home["id"]]))
+        covers = _card_covers(conn, home)
         if not is_owner:  # visitors only see sheets with a PDF that may be shown
             cards = [
                 c
                 for c in cards
                 if c["export"] and services.export_is_shareable(conn, c["export"], home)
             ]
+    social = {}
+    if covers and services.can_view_home(home, None):
+        v = card_art.version(*card_art.home_args(home, covers))
+        social["card"] = {
+            "path": f"{services.home_url(home)}/card.jpg?v={v}",
+            "alt": f"Stickers from {home['title']}, a sticker home by @{home['owner_acct']}",
+        }
+    # Mastodon names the author under a link; a Bluesky handle has no @ and no such tag.
+    acct = home["owner_acct"]
+    social["fediverse_creator"] = f"@{acct}" if "@" in acct else ""
     return render(
         request,
         "home.html.jinja",
@@ -461,7 +511,22 @@ def home_page(
         is_owner=is_owner,
         listed=services.is_listed(home),
         share_url=settings.url(services.home_url(home)),
+        **social,
     )
+
+
+def _card_covers(conn: sqlite3.Connection, home: dict) -> list[dict]:
+    return services.cover_items(conn, [home["id"]], card_art.MAX_STICKERS).get(home["id"], [])
+
+
+@get("/user/{acct:str}/home/{slug:str}/card.jpg", sync_to_thread=True)
+def home_card(acct: FromPath[str], slug: FromPath[str]) -> Response:
+    """The link preview picture of a public home (link-only ones too: they get shared)."""
+    with db.read() as conn:
+        home = services.get_home_by_path(conn, acct, slug)
+        # as a stranger, whoever asks: the answer is cached for everyone
+        covers = _card_covers(conn, home) if services.can_view_home(home, None) else []
+    return _card(card_art.home_args(home, covers) if covers else None)
 
 
 @get("/user/{acct:str}/home/{slug:str}/edit", sync_to_thread=True, guards=[require_login])
@@ -543,6 +608,7 @@ router = Router(
         open_houses,
         library_page,
         sticker_link,
+        sticker_card,
         build_index,
         build_page,
         extract_page,
@@ -560,6 +626,7 @@ router = Router(
         home_clone,
         profile,
         home_page,
+        home_card,
         home_edit,
         sheet_edit,
         claims_form,

@@ -78,6 +78,18 @@ def flash(request: Request, message: str, kind: str = "info") -> None:
     request.session.setdefault("flash", []).append({"message": message, "kind": kind})
 
 
+# The pictures shared links unfold into; pages about one home or sticker pass their own.
+# Bump v after redrawing one (scripts/build_social.py): link previews are cached by URL.
+SITE_CARD = {
+    "path": "/static/social/site.jpg?v=1",
+    "alt": "Every sticker needs a home: sticker.homes, make sticker sheets to print and cut",
+}
+GUIDE_CARD = {
+    "path": "/static/social/guide.jpg?v=1",
+    "alt": "How to print stickers: an animated guide with a smiling printer",
+}
+
+
 def _asset_version() -> str:
     """Release version plus the newest static file's mtime, so edited CSS/JS isn't served stale."""
     static = Path(__file__).parent / "static"
@@ -100,6 +112,8 @@ def render(request: Request, template: str, status_code: int = 200, **context: A
             "social_handle": SOCIAL_HANDLE,
             "social_url": SOCIAL_URL,
             "base_url": settings.base_url,
+            "card": SITE_CARD,
+            "fediverse_creator": SOCIAL_HANDLE,
             "version": _asset_version(),
             "flashes": flashes,
             "is_admin": services.is_admin(context.get("user")),

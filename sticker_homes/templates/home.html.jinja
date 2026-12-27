@@ -1,14 +1,9 @@
 {% extends "base.html.jinja" %}
 {% from "_macros.html.jinja" import like_button %}
 {% block title %}{{ home.title }} · @{{ home.owner_acct }} · {{ site_name }}{% endblock %}
-{% block description %}{{ home.blurb or (home.title ~ ': a sticker home by @' ~ home.owner_acct) }}{% endblock %}
-{% block head %}
-{% if not listed %}<meta name="robots" content="noindex" />{% endif %}
-<meta property="og:title" content="{{ home.emoji }} {{ home.title }}" />
-<meta property="og:description" content="{{ stickers | length }} sticker designs by @{{ home.owner_acct }} on {{ site_name }}" />
-<meta property="og:url" content="{{ share_url }}" />
-{% if stickers %}<meta property="og:image" content="{{ base_url }}/img/{{ stickers[0].image_sha }}.png" />{% endif %}
-{% endblock %}
+{% block description %}{{ (home.blurb or (home.title ~ ': ' ~ stickers | length ~ ' printable sticker design' ~ ('s' if stickers | length != 1) ~ ' by @' ~ home.owner_acct)) | snippet }}{% endblock %}
+{% block og_title %}{% if home.emoji %}{{ home.emoji }} {% endif %}{{ home.title }}{% endblock %}
+{% block head %}{% if not listed %}<meta name="robots" content="noindex" />{% endif %}{% endblock %}
 {% block content %}
 <article class="house big home-theme-{{ home.theme }}">
   <div class="roof"><span class="chimney"></span></div>
