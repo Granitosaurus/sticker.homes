@@ -364,6 +364,7 @@ dialog.modal .modal-box { max-height: calc(100dvh - 2rem); }
 .stage3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
 .stage3d canvas:active { cursor: grabbing; }
 .guide.no-3d .stage3d { display: none; }
+@media (scripting: none) { .guide .stage3d, .guide .choices, .guide button { display: none; } .walk ol > li { min-height: 0 !important; } }
 .tint-sun { background: #f9d876; } .tint-mint { background: #9bd6cb; } .tint-rose { background: #f7b7a6; } .tint-sky { background: #a9cff0; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="homes"]) .stage3d { filter: brightness(0.9); } }
 [data-theme="homesdark"] .stage3d { filter: brightness(0.9); }
@@ -384,7 +385,6 @@ dialog.modal .modal-box { max-height: calc(100dvh - 2rem); }
 }
 .tag-below b { translate: -50% 0; } .tag-below b::after, .tag-mid b::after { display: none; }
 .tag-mid b { translate: 0 -50%; padding: 0.05rem 0.45rem; font-size: 0.78rem; margin-left: -50%; }
-.tag i { display: none; }
 .tag.on { opacity: 1; visibility: visible; }
 a.tag { pointer-events: auto; }
 a.tag:hover b, a.tag:focus-visible b { background: var(--color-accent); }
@@ -433,7 +433,7 @@ a.tag:hover b, a.tag:focus-visible b { background: var(--color-accent); }
 
 .walk, .gear-wide { margin-top: 6rem; }
 .walk-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
-.walk-stage { position: sticky; top: 3.7rem; z-index: 10; padding-block: 0.75rem; background: var(--color-base-200); }
+.walk-stage { position: sticky; top: 3rem; z-index: 10; padding-block: 0.75rem; background: var(--color-base-200); }
 .walk-stage .stage3d { aspect-ratio: auto; height: 38svh; }
 .walk ol { counter-reset: step; }
 .walk ol > li { counter-increment: step; padding: 2rem 0 3rem; min-height: 42svh; }
@@ -453,12 +453,18 @@ a.tag:hover b, a.tag:focus-visible b { background: var(--color-accent); }
   .walk ol > li:first-child { padding-top: 0; }
 }
 .gear-wide h2 { margin-bottom: 1.25rem; }
-.gear-wide .table th:first-child, .modal .table th:first-child { white-space: nowrap; }
+@media (min-width: 640px) { :is(.gear-wide, .modal) .table th:first-child { white-space: nowrap; } }
+@media (max-width: 639px) {
+  :is(.gear-wide, .modal) .table { font-size: 0.75rem; line-height: 1.35; }
+  :is(.gear-wide, .modal) .table :is(th, td) { padding: 0.6rem 0.4rem; white-space: normal; }
+  .modal .table { table-layout: fixed; width: 100%; min-width: 0; font-size: 0.7rem; }
+  .modal .table :is(th, td) { padding-inline: 0.2rem; overflow-wrap: break-word; }
+}
 .help-grid { display: grid; gap: 0 2.5rem; align-items: start; }
 @media (min-width: 768px) { .help-grid { grid-template-columns: 1fr 1fr; } }
 .slider { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-top: 1.1rem; font-weight: 700; }
 .slider input { flex: 1; min-width: 10rem; }
 .slider output { min-width: 5.5rem; text-align: right; font-variant-numeric: tabular-nums; }
 .modal .stage3d { aspect-ratio: 16 / 10; max-height: 52svh; width: 100%; box-shadow: none; }
-@media (max-width: 480px) { .modal .stage3d { aspect-ratio: 1.15; } .tag { font-size: 0.75rem; max-width: 10.5rem; } .tag-below { max-width: 6.6rem; } .tag-mid b { font-size: 0.65rem; border-width: 0; } }
+@media (max-width: 480px) { .modal .stage3d { aspect-ratio: 1.15; } .tag { font-size: 0.75rem; max-width: 10.5rem; } .tag-below { max-width: 6.6rem; } a.tag:not(.active) { opacity: 0; visibility: hidden; } .tag-mid b { font-size: 0.65rem; border-width: 0; } }
 @media (prefers-reduced-motion: no-preference) { html:has(.guide) { scroll-behavior: smooth; } }

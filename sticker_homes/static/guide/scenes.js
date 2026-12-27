@@ -80,14 +80,14 @@ export function make(k) {
     const cast = [
       [p, "Printer", "#printer", "I put the art on", [0, 1.55, 1.2]],
       [a, "Roller", "#roller", "I squash bubbles", [0, 1.1, 0.5]],
-      [films, "Laminate", "#laminate", "I keep water out", [-0.15, 0.95, 0]],
+      [films, "Laminate", "#laminate", "I keep water out", [-0.25, 1.4, 0]],
       [stacks, "Sticker paper", "#paper", "I'm the sticky one", [0.1, 0.55, 0.3]],
       [c, "Cutter", "#cutter", "I follow the line", [0, 1.65, 0.4]],
     ];
     cast.forEach(([o, name, href, sub, off], i) => {
       o.userData.y = o.position.y;
-      S.label(name, o, {off, href, sub, when: () => S.t > 2.5 + i * 0.12});
-      S.labels.at(-1).active = () => S.t > 4 && Math.floor((S.t - 4) / 2.6) % cast.length === i;
+      S.label(() => (S.labels[i].active() ? sub : name), o, {off, href, name, when: () => S.t > 2.5 + i * 0.12});
+      S.labels[i].active = () => S.t > 4 && Math.floor((S.t - 4) / 2.6) % cast.length === i;
     });
     S.pick = cast.map(([o, , href]) => [o, href]);
     const poke = cast.map(() => -9);
@@ -97,7 +97,7 @@ export function make(k) {
     S.update = (t, dt, look) => {
       const peel = seg(t, 0.7, 2.7);
       facade.visible = peel < 1;
-      facade.curl(-2.45 + Math.PI, lerp(6.4, -7.5, peel), 0.75);
+      if (facade.visible) facade.curl(-2.45 + Math.PI, lerp(6.4, -7.5, peel), 0.75);
       facade.position.x = -seg(t, 2.0, 2.8) * 4; facade.position.y = fh / 2 - 0.12 + seg(t, 2.0, 2.8) * 3;
       cast.forEach(([o], i) => {
         const turn = (t - 4) / 2.6, mine = t > 4 && Math.floor(turn) % cast.length === i ? (turn % 1) * 2.6 : 9;
@@ -580,7 +580,7 @@ export function make(k) {
     h.add(at(rbox(2.3, 0.46, 0.1, 0.05, C.sun), 0, 0.34, 1.03), at(new T.Mesh(new T.PlaneGeometry(2.15, 0.4), flat(C.white, {map: plate})), 0, 0.34, 1.085));
     S.scene.add(h);
     const st = ["cat", "star", "heart", "shroom", "cloud", "flower"].map(n => { const m = sticker(n, 0.29); S.scene.add(m); return m; });
-    S.label("One home = one theme", [0, 0.1, 1.5], {}); S.labels[0].below = true;
+    S.label("One home = one theme", [0, 3.7, 0], {});
     S.poster = 5; S.loop = 8;
     S.update = (t, dt, look) => {
       let bump = 0;

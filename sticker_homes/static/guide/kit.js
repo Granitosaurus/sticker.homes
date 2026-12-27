@@ -560,6 +560,6 @@ export function stage(view, {ground = 0} = {}) {
   }
   const S = {scene, view: {az: 0.5, el: 0.5, ...view}, labels: [], state: {}, faces: [], poster: 3, loop: 8};
   /** Text pinned to a point (a Vector3-like array or an Object3D plus offset). */
-  S.label = (text, target, {off = [0, 0, 0], when, href, sub} = {}) => { S.labels.push({text, target, off: new T.Vector3(...off), when, href, sub}); };
+  S.label = (text, target, {off = [0, 0, 0], when, href, name} = {}) => { S.labels.push({text, target, off: new T.Vector3(...off), when, href, name}); };
   return S;
 }

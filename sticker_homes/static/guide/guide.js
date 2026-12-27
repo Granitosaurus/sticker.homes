@@ -6,13 +6,10 @@
 // on this file: without JS or WebGL the guide reads as an article.
 // Same ?v= as this file, so a release never mixes old and new code.
 const v = new URL(import.meta.url).search;
-const kit = await import("./kit.js" + v);
-
-const {T, clamp} = kit;
 const root = document.getElementById("guide");
 const look = {x: 0, y: 0};
 const stages = new Map();
-let renderer, makers;
+let T, clamp, renderer, makers;
 
 class Stage {
   constructor(el) {
@@ -57,7 +54,7 @@ class Stage {
     const r = this.canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
     this.w = r.width; this.h = r.height;
     this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
-    this.dirty = true;
+    this.dirty = this.resized = true;
   }
 
   /** Drag sideways to look around. Vertical swipes still scroll the page. */
@@ -123,9 +120,8 @@ class Stage {
     this.tags.replaceChildren(...S.labels.map(l => {
       const e = document.createElement(l.href ? "a" : "span");
       e.className = "tag" + (l.below ? " tag-below" : "") + (l.mid ? " tag-mid" : "");
-      if (l.href) e.href = l.href;
+      if (l.href) { e.href = l.href; e.setAttribute("aria-label", l.name); } // the text changes, the name doesn't
       const b = document.createElement("b"); e.append(b); l.b = b;
-      if (l.sub) { const i = document.createElement("i"); i.textContent = l.sub; e.append(i); }
       l.el = e;
       return e;
     }));
@@ -159,18 +155,21 @@ class Stage {
     this.ctx.drawImage(renderer.domElement, 0, renderer.domElement.height - h, w, h, 0, 0, w, h);
 
     this.tag(S);
+    if (this.resized) { for (const s of S.labels) s.size = null; this.resized = false; }
     const p = new T.Vector3();
     for (const l of S.labels) {
       const on = !l.when || l.when();
       l.el.classList.toggle("on", on);
       l.el.classList.toggle("active", !!l.active?.());
       const text = typeof l.text === "function" ? l.text() : l.text;
-      if (l.b.textContent !== text) l.b.textContent = text;
+      if (l.shown !== text) { l.b.textContent = l.shown = text; l.size = null; }
       if (!on) continue;
       if (l.target.isObject3D) p.copy(l.off).applyMatrix4(l.target.matrixWorld); else p.set(...l.target);
       p.project(cam);
-      const lw = l.el.offsetWidth / 2 + 6, lh = l.el.offsetHeight + 14;
-      const x = clamp((p.x + 1) / 2 * this.w, lw, Math.max(lw, this.w - lw)), y = (1 - p.y) / 2 * this.h;
+      l.size ||= [l.el.offsetWidth / 2 + 6, l.el.offsetHeight + 14]; // measured once: reading layout every frame is slow
+      const [lw, lh] = l.size, y = (1 - p.y) / 2 * this.h;
+      const corner = !l.below && !l.mid && Math.max(y, lh) - lh < 46 ? 42 : 0; // stay clear of the pause button
+      const x = clamp((p.x + 1) / 2 * this.w, lw, Math.max(lw, this.w - lw - corner));
       l.el.style.transform = `translate(${x.toFixed(1)}px, ${(l.below || l.mid ? clamp(y, 4, this.h - lh) : clamp(y, lh, this.h - 4)).toFixed(1)}px)`;
     }
   }
@@ -212,12 +211,6 @@ function walkthrough() {
   for (const s of steps) io.observe(s);
 }
 
-/** /guide#paper and the figure labels land on a closed <details>: open it. */
-function openTarget() {
-  const d = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
-  if (d) (d.matches("details") ? d : d.querySelector("details:not([open])[data-main]"))?.setAttribute("open", "");
-}
-
 function webgl() {
   try {
     renderer = new T.WebGLRenderer({antialias: true, alpha: true, powerPreference: "low-power"});
@@ -228,21 +221,30 @@ function webgl() {
 }
 
 async function start() {
-  controls(); openTarget(); addEventListener("hashchange", openTarget);
-  if (!webgl()) { root.classList.add("no-3d"); return; }
-  makers = (await import("./scenes.js" + v)).make(kit);
+  controls(); // first: the choices switch the text too, whatever happens to the 3D
+  try {
+    const kit = await import("./kit.js" + v), scenes = await import("./scenes.js" + v);
+    ({T, clamp} = kit);
+    if (!webgl()) throw new Error("no WebGL");
+    makers = scenes.make(kit);
+  } catch (e) {
+    console.warn("guide: showing the text only,", e.message);
+    root.classList.add("no-3d");
+    return;
+  }
   for (const el of root.querySelectorAll("[data-scene]")) stages.set(el.dataset.name || el.dataset.scene, new Stage(el));
   for (const b of root.querySelectorAll('button[data-stage][aria-pressed="true"]')) stages.get(b.dataset.stage)?.set(b.dataset.key, b.dataset.value);
   for (const r of root.querySelectorAll("input[type=range][data-stage]")) stages.get(r.dataset.stage)?.set(r.dataset.key, +r.value);
   walkthrough();
   root.classList.add("has-3d");
 
-  addEventListener("pointermove", e => { look.x = e.clientX / innerWidth * 2 - 1; look.y = 1 - e.clientY / innerHeight * 2; }, {passive: true});
+  addEventListener("pointermove", e => { if (e.pointerType === "touch") return; look.x = e.clientX / innerWidth * 2 - 1; look.y = 1 - e.clientY / innerHeight * 2; }, {passive: true});
   let last = performance.now();
   const frame = now => {
+    requestAnimationFrame(frame);
+    if (now - last < 10) return; // skip every other frame on 120 Hz screens and faster; 60 and 90 Hz draw them all
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (!document.hidden) for (const s of stages.values()) if (s.showing && (s.playing || s.dirty || s.fresh)) s.draw(dt);
-    requestAnimationFrame(frame);
   };
   for (const s of stages.values()) s.fresh = true;
   requestAnimationFrame(frame);
